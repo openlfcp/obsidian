@@ -472,3 +472,22 @@ it("an old ready does not pair a removed binding while its replacement pairing i
   } as unknown as Parameters<typeof SectionDriver.paired>[0];
   expect(SectionDriver.paired(state, "ref")).toBe(false);
 });
+
+it("an old ready does not stand in for the replacement pairing between its approval and its own ready", () => {
+  const state = {
+    requests: {
+      "0001": { op: "pair-section", binding: "ref" },
+      "0002": { op: "pair-section", binding: "ref" },
+    },
+    events: { "0001": { state: "ready" }, "0002": { state: "approved" } },
+    cancels: {},
+    approvals: {
+      a1: { role: "section", resource: "ref", revoked: true },
+      a2: { role: "section", resource: "ref", revoked: false },
+    },
+    bindings: { ref: { state: "off" } },
+  } as unknown as Parameters<typeof SectionDriver.paired>[0];
+  expect(SectionDriver.paired(state, "ref")).toBe(false);
+  (state.events as Record<string, { state: string }>)["0002"] = { state: "ready" };
+  expect(SectionDriver.paired(state, "ref")).toBe(true);
+});

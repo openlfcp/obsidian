@@ -183,10 +183,15 @@ export class SectionDriver {
     // A§6.3: after Remove the installation is revoked; its old `ready` and approval do not pair
     // again. A replacement pairing counts once C moves the binding on from `removed`.
     if (state.bindings?.[ref]?.state === "removed") return false;
-    for (const [rid, r] of Object.entries(state.requests)) {
-      if (r.op !== "pair-section" || r.binding !== ref) continue;
+    // Only the current (newest, rids are UUIDv7) pairing request's `ready` counts: an older
+    // installation's `ready` never stands in for a replacement that is not ready yet (A§4.3, A§6.3).
+    const mine = Object.entries(state.requests)
+      .filter(([, r]) => r.op === "pair-section" && r.binding === ref)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const current = mine.at(-1)?.[0];
+    for (const [rid] of mine) {
       const ev = state.events?.[rid]?.state;
-      if (ev === "ready") return true;
+      if (ev === "ready" && rid === current) return true;
       if (state.cancels[rid] === undefined && (ev === undefined || !FINAL.has(ev))) open = true;
     }
     return approved && !open;
