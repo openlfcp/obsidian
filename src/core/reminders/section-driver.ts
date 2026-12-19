@@ -223,6 +223,17 @@ export class SectionDriver {
     return { kind: "sent" };
   }
 
+  /**
+   * [Cancel] in the preview (U П2): nothing more is asked for the section, which shows as off
+   * again. The preview C shows expires by itself (A§6.1); a pairing under way goes on.
+   */
+  async cancel(C: ResourceId, X: ResourceId): Promise<void> {
+    await this.#save(
+      `${toHex(C)}:${toBase64url(X)}`,
+      ({ want: _, preview: _p, turnOn: _t, ...a }) => a,
+    );
+  }
+
   /** The "now syncs to" card of the latest Turn on was read (shown once per move). */
   async dismissCard(C: ResourceId, X: ResourceId): Promise<void> {
     await this.#save(`${toHex(C)}:${toBase64url(X)}`, (a) =>
