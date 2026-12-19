@@ -9,8 +9,8 @@
 //     plugin shows the new question.
 // The second device is a separate plugin installation, paired with the Mac. As the bridge's
 // docs/devel/test-host.md ("Opening C as a plugin device") says, it opens C only once the root of C
-// (the Mac) has registered it there (a DEVICE_GRANT and a key package, sent); the test does that by
-// hand, and the second device's own upkeep then syncs C's chain and key and opens C. Each device
+// (the Mac) has registered it there (a DEVICE_GRANT and a key package, sent): the Mac's upkeep and
+// "Send keys again" do that, and the second device's own upkeep then syncs C and opens it. Each device
 // answers from its own writer, so the two answers have their own ids and operation keys.
 //
 // Skipped without the reference server or the packed host; with LFCP_REQUIRE_BRIDGE=1 a missing or
@@ -19,16 +19,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  dekResolver,
-  leafPayload,
-  loadControlChain,
-  queueControlRecord,
-  queueKeyPackage,
-  signChain,
-} from "@openlfcp/client";
-import { dataEpoch, type ResourceId } from "@openlfcp/core";
-import { DEVICE_KIND, sealKeyPackage, signControlRecord } from "@openlfcp/wire";
+import type { ResourceId } from "@openlfcp/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { packDir, packMismatch, readLock } from "../../scripts/bridge-test-host.mjs";
 import { type Host, startHost } from "../support/bridge-host";
@@ -65,45 +56,6 @@ afterEach(async () => {
   server = undefined;
   dir = "";
 });
-
-/** The Mac, the root of C, registers `other` in C: a DEVICE_GRANT and a key package, sent. */
-async function registerInC(mac: LiveInstallation, other: LiveInstallation, C: ResourceId) {
-  const own = mac.runtime.collaborationContext();
-  const theirs = other.runtime.collaborationContext();
-  if (own === null || theirs === null) throw new Error("no collaboration context");
-  const chain = await loadControlChain(own.storage, C);
-  if (chain?.kind !== "linear") throw new Error("the Mac has no chain of C");
-  const dek = await dekResolver(own.storage, own.secrets, C)(chain.state.epoch.epoch);
-  if (dek === undefined) throw new Error("the Mac has no key of C");
-  const signer = own.principal.signer;
-  const root = own.principal.id;
-  const cert = signChain(
-    chain.state,
-    signer,
-    leafPayload(root, theirs.principal.signer.descriptor, DEVICE_KIND.PERSONAL, [1n, 2n, 3n], []),
-  );
-  const grant = signControlRecord(
-    { resourceId: C, controlSeq: chain.state.seq + 1n, prevControlId: chain.state.head },
-    { type: "DEVICE_GRANT", root, chain: cert },
-    signer,
-  );
-  await queueControlRecord(own.storage, grant.bytes);
-  const kp = await sealKeyPackage({
-    resourceId: C,
-    epoch: dataEpoch(0n),
-    controlHead: grant.recordId,
-    recipient: theirs.principal.signer.descriptor,
-    dek,
-    signer,
-  });
-  await queueKeyPackage(own.storage, kp.bytes);
-  await until(
-    "the Mac sent the grant",
-    async () =>
-      (await own.storage.outbound.list(C)).length === 0 ? true : (await sleep(100), false),
-    60_000,
-  );
-}
 
 type CState = {
   events?: Record<string, { state?: string; code?: string }>;
@@ -150,19 +102,24 @@ it("two answers give one applied; a stale answer gives a new question", async (c
   const C = Uint8Array.from(Buffer.from(attempt.c, "hex")) as ResourceId;
   const port = await mac.service.controlPort(attempt.c);
   if (port === undefined) throw new Error("C not open");
-  // The second device: paired with the Mac, registered in C by it, then opens C by its own upkeep.
+  // The second device: paired with the Mac, registered in C by the Mac's upkeep (§7.4), then it
+  // opens C by its own upkeep.
   await pairDevice(mac, phone, "full");
-  await registerInC(mac, phone, C);
-  let upkeep = "";
+  let last = "";
   await until(
-    `C open on the second device (${upkeep})`,
+    "C open on the second device",
     async () => {
+      const m = await mac.service.upkeep(true);
+      const keys = await mac.service.resendKeys(phone.me, "Phone");
       const u = await phone.service.upkeep(true);
-      upkeep = JSON.stringify(u.issues);
-      return phone.runtime.controlPort?.(C) !== undefined ? true : (await sleep(500), false);
+      last = JSON.stringify({ mac: m.issues, keys, own: u.issues });
+      if (phone.runtime.controlPort?.(C) !== undefined) return true;
+      return await sleep(1000), false;
     },
     120_000,
-  );
+  ).catch((e) => {
+    throw new Error(`${(e as Error).message}; last: ${last}`);
+  });
   const questions = mac.service.sectionQuestions();
   const phoneQuestions = phone.service.sectionQuestions();
   const state = () => port.state() as CState;
