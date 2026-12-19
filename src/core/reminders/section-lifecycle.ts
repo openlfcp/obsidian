@@ -28,6 +28,8 @@ export interface SectionControls {
    * `locked`: no click acts (turning on, removing, needs attention).
    */
   readonly toggle: "on" | "off" | "locked";
+  /** A locked switch that is still shown unchecked (Off without a way to resume). */
+  readonly unchecked?: true;
   /** The line under an off section's row. */
   readonly note?: string;
   /** Why the toggle is locked, when the bridge lacks the op (A§3.5a "Update LFCP Bridge"). */

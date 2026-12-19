@@ -110,7 +110,7 @@ export function renderRemindersRow(
     panel === undefined || panel.kind === "off" || panel.kind === "failed"
       ? "false"
       : panel.kind === "status"
-        ? controls?.toggle === "off"
+        ? controls?.toggle === "off" || controls?.unchecked === true
           ? "false"
           : "true"
         : "mixed";
