@@ -291,14 +291,17 @@ it("previews a section and turns it on with its planHash: the host accepts it", 
     (v) => v.kind === "status" && v.line.kind !== "off" && v.controls.toggle === "on",
   );
 
-  // Remove (E-034): nothing is unresolved, so the bridge applies it; the list stays as the
-  // person's own and the row is Off with the notice.
+  // Remove (E-034): nothing is unresolved, so the bridge applies it. The section's approval is
+  // revoked by the plugin after (A§5.3, E-024), not here: the row waits for it, locked.
   expect(await driver.remove(C, X)).toBe(true);
-  const removed = await wait("the section removed", (v) => v.kind === "off" && v.notice);
-  expect(removed).toMatchObject({
-    kind: "off",
-    notice: { text: expect.stringContaining("was removed from Reminders") },
-  });
+  const removed = await wait(
+    "the section removal finishing",
+    (v) =>
+      v.kind === "status" &&
+      v.controls.toggle === "locked" &&
+      (v.controls.notice?.text.includes("Finishing removal") ?? false),
+  );
+  expect(removed).toMatchObject({ kind: "status" });
   // C.lifecycle names the removed binding and its generation: the revocation of the section's
   // Principal is the plugin's (A§5.3, E-024).
   expect((port.state() as { lifecycle?: unknown }).lifecycle).toMatchObject({
