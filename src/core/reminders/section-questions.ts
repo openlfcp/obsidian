@@ -188,11 +188,12 @@ function words(
       };
     }
     case "unlink-mixed": {
+      const outOfFilter = count(q, "out_of_filter");
       const parts = [
         [count(q, "deleted_in_apple"), "deleted in Reminders"],
         [count(q, "task_gone"), `deleted in ${s}`],
         [count(q, "moved_out"), "moved"],
-        [count(q, "out_of_filter"), "no longer match the filter"],
+        [outOfFilter, `no longer ${outOfFilter === 1 ? "matches" : "match"} the filter`],
       ] as const;
       const shown = parts.filter(([c]) => c > 0);
       const sum = shown.reduce((t, [c]) => t + c, 0) || count(q, "unlinks");
@@ -534,7 +535,7 @@ export class SectionQuestions {
           line(qid, q?.superseded?.by === "vanished" ? BY_ITSELF : DONE, true);
           break;
         case "stale":
-          line(qid, STALE, true);
+          line(qid, q?.superseded?.by === "vanished" ? BY_ITSELF : STALE, true);
           break;
         case "answered-first":
           line(

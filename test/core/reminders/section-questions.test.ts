@@ -79,7 +79,7 @@ describe("the words of the U П3 table", () => {
     );
     const mixed = q("unlink-mixed", { deleted_in_apple: 4, moved_out: 2, out_of_filter: 1 });
     expect(text(mixed)).toBe(
-      "7 reminders will stop syncing: 4 deleted in Reminders · 2 moved · 1 no longer match the filter.",
+      "7 reminders will stop syncing: 4 deleted in Reminders · 2 moved · 1 no longer matches the filter.",
     );
     expect(labels(mixed)).toEqual(["Stop syncing them"]);
   });
@@ -316,6 +316,16 @@ describe("the life of an answer", () => {
     const v = await view();
     expect(v.card).toBeUndefined();
     expect(v.lines.map((l) => l.text)).toEqual(["Resolved by itself."]);
+  });
+
+  it("Resolved by itself wins over a stale refusal of a local answer", async () => {
+    await answer("q1", "accept");
+    control.data.events[answerOf()] = {
+      state: "failed",
+      code: "snapshot_changed",
+    };
+    ask("q1", q("unlink-deleted", { deleted_in_apple: 4 }, { superseded: { by: "vanished" } }));
+    expect(await lines()).toEqual(["Resolved by itself."]);
   });
 
   it("does not tell of a question this device never showed", async () => {
