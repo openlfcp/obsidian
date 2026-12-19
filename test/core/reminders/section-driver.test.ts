@@ -444,3 +444,14 @@ it("Cancel in the preview shows the section off again and asks nothing more", as
   expect(w.requests("preview")).toHaveLength(1);
   expect(w.requests("turn-on")).toHaveLength(0);
 });
+
+it("an old ready pair-section does not pair a removed binding without approvals", () => {
+  const state = {
+    requests: { r1: { op: "pair-section", binding: "ref" } },
+    events: { r1: { state: "ready" } },
+    cancels: {},
+    approvals: { a1: { role: "section", resource: "ref", revoked: true } },
+    bindings: { ref: { state: "removed" } },
+  } as unknown as Parameters<typeof SectionDriver.paired>[0];
+  expect(SectionDriver.paired(state, "ref")).toBe(false);
+});

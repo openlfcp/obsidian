@@ -334,6 +334,21 @@ describe("Remove", () => {
     await redraw();
     expect(text()).toContain("“Work” was removed from Reminders.");
   });
+
+  it("a cleaned-up Remove event with the binding removed and no approvals is still done", async () => {
+    bind({ state: "off" });
+    await redraw();
+    await press("Remove from Reminders…");
+    await press("Remove", (modals.at(-1) as unknown as { contentEl: FakeElement }).contentEl);
+    answer("remove", { state: "applied" });
+    control.data.approvals = {};
+    bind({ state: "removed" });
+    await redraw();
+    control.data.events = {};
+    await redraw();
+    expect(text()).toContain("“Work” was removed from Reminders.");
+    expect(text()).not.toContain("Finishing");
+  });
 });
 
 describe("capacity", () => {

@@ -177,15 +177,17 @@ export class SectionDriver {
   /** The bridge has the section's installation ready: its pair-section is `ready`, or approved earlier. */
   static paired(state: State, ref: string): boolean {
     let open = false;
-    for (const [rid, r] of Object.entries(state.requests)) {
-      if (r.op !== "pair-section" || r.binding !== ref) continue;
-      const ev = state.events?.[rid]?.state;
-      if (ev === "ready") return true;
-      if (state.cancels[rid] === undefined && (ev === undefined || !FINAL.has(ev))) open = true;
-    }
     const approved = Object.values(state.approvals).some(
       (a) => a.role === "section" && a.resource === ref && !a.revoked,
     );
+    // A§6.3: after Remove the installation is revoked; its old `ready` does not pair again.
+    const revoked = state.bindings?.[ref]?.state === "removed" && !approved;
+    for (const [rid, r] of Object.entries(state.requests)) {
+      if (r.op !== "pair-section" || r.binding !== ref) continue;
+      const ev = state.events?.[rid]?.state;
+      if (ev === "ready" && !revoked) return true;
+      if (state.cancels[rid] === undefined && (ev === undefined || !FINAL.has(ev))) open = true;
+    }
     return approved && !open;
   }
 
@@ -546,7 +548,8 @@ export class SectionDriver {
     const le = ev(L);
     let notice: Notice | undefined;
     if (L?.op === "remove") {
-      if (le?.state === "applied") {
+      // The event may be cleaned up (A§3.2): a removed binding with the approvals revoked is done.
+      if (le?.state === "applied" || (le === undefined && b?.state === "removed")) {
         // The host finishes at bridge.lock: the devices' approvals are revoked after (A§6.3).
         const approved = Object.values(state?.approvals ?? {}).some(
           (x) => x.role === "section" && x.resource === ref && !x.revoked,
@@ -559,7 +562,7 @@ export class SectionDriver {
           };
         return {
           kind: "off",
-          notice: removedNotice(o.section, L.list, markerRetired(le.detail)),
+          notice: removedNotice(o.section, L.list, markerRetired(le?.detail)),
         };
       }
       if (le?.state === "rejected" && le.code === "unresolved_work")
