@@ -230,11 +230,14 @@ export const baseListName = (section: string) => `LFCP · ${section.trim() || "U
 
 /**
  * The preview card (U П2). A list other than the base name means the base one is taken, by
- * the section's earlier connection or by another list: the old-list text then says it stays.
+ * the section's earlier connection or by another list. Only a list this section is known to
+ * have synced to (`previousList`) is named as the old one: another may own the base name.
  */
 export function previewView(o: {
   readonly section: string;
   readonly preview: ControlPreview;
+  /** The list this section last synced to, when known. */
+  readonly previousList?: string;
   readonly service?: ControlService;
   /** Whether the bridge runs `turn-on` (A§3.5a). */
   readonly canTurnOn?: boolean;
@@ -246,9 +249,8 @@ export function previewView(o: {
     .filter(([k, n]) => k !== "included" && k !== "excluded" && n > 0)
     .sort(([, a], [, b]) => b - a)
     .map(([k, n]) => `${n} ${NOT_ADDED[k] ?? p.labels?.[k]?.toLowerCase() ?? k}`);
-  const base = baseListName(o.section);
-  const old = p.list === base ? undefined : base;
-  const into = old === undefined ? "the list" : "a new list";
+  const old = o.previousList === p.list ? undefined : o.previousList;
+  const into = p.list === baseListName(o.section) ? "the list" : "a new list";
   const cert = o.service?.cert?.state;
   const blocked =
     cert !== undefined && cert !== "certified"

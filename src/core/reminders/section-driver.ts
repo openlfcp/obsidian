@@ -56,6 +56,8 @@ interface SectionAsked {
   };
   /** The Turn on (its rid) whose "now syncs to" card was read: each move shows its own card. */
   readonly cardSeen?: string;
+  /** The list the section synced to when its latest preview was asked: the old list of a move. */
+  readonly lastList?: string;
 }
 
 export type SectionPanel =
@@ -152,8 +154,7 @@ export class SectionDriver {
     filter: FilterMode = "default",
   ): Promise<SectionStart | undefined> {
     const key = `${toHex(C)}:${toBase64url(X)}`;
-    await this.#save(key, ({ preview: _, turnOn: _t, ...a }) => ({ ...a, want: filter }));
-    const state = (await this.#d.control(C))?.state() as State | undefined;
+    const state = await this.#ask(C, X, filter);
     if (state !== undefined && SectionDriver.paired(state, toBase64url(X))) {
       await this.sync(C, X);
       return undefined;
@@ -170,10 +171,22 @@ export class SectionDriver {
 
   /** "Which tasks" changed in the preview: a new preview with that filter. */
   async choose(C: ResourceId, X: ResourceId, filter: FilterMode): Promise<void> {
-    const key = `${toHex(C)}:${toBase64url(X)}`;
     // A Turn on of the earlier filter is superseded: the new preview is followed instead.
-    await this.#save(key, ({ preview: _, turnOn: _t, ...a }) => ({ ...a, want: filter }));
+    await this.#ask(C, X, filter);
     await this.sync(C, X);
+  }
+
+  /** A new preview is wanted: the asked ones are dropped, the list synced to now is kept. */
+  async #ask(C: ResourceId, X: ResourceId, filter: FilterMode): Promise<State | undefined> {
+    const ref = toBase64url(X);
+    const state = (await this.#d.control(C))?.state() as State | undefined;
+    const b = state?.bindings?.[ref];
+    const on = b?.state !== undefined && b.state !== "preview" ? b.list : undefined;
+    await this.#save(`${toHex(C)}:${ref}`, ({ preview: _, turnOn: _t, ...a }) => {
+      const lastList = on ?? a.lastList;
+      return { ...a, want: filter, ...(lastList === undefined ? {} : { lastList }) };
+    });
+    return state;
   }
 
   /** [Turn on]: approves the preview shown to the person, only if C still shows it. */
@@ -189,7 +202,8 @@ export class SectionDriver {
     const state = port?.state() as State | undefined;
     const p = state?.bindings?.[ref]?.preview;
     if (port === undefined || p === undefined) return { kind: "unavailable" };
-    const view = previewView({ section, preview: p, ...this.#facts(state) });
+    const last = (await this.#asked(key)).lastList;
+    const view = previewView({ section, preview: p, ...this.#facts(state, last) });
     if (p.id !== shown.previewId || p.planHash !== shown.planHash)
       return { kind: "replaced", view };
     if (!view.turnOn) return { kind: "unavailable" };
@@ -202,7 +216,7 @@ export class SectionDriver {
         at: iso(now),
         included: p.counts?.included ?? p.items?.length ?? 0,
         list: p.list,
-        ...(p.list === baseListName(section) ? {} : { oldList: baseListName(section) }),
+        ...(last === undefined || last === p.list ? {} : { oldList: last }),
       },
     }));
     await this.#send(port, key, ref, "turn-on", asked.turnOn);
@@ -243,9 +257,10 @@ export class SectionDriver {
     return ops === undefined || ops.includes(op);
   }
 
-  #facts(state: State | undefined) {
+  #facts(state: State | undefined, previousList?: string) {
     return {
       ...(state?.service === undefined ? {} : { service: state.service }),
+      ...(previousList === undefined ? {} : { previousList }),
       canTurnOn: this.#runs(state, "turn-on"),
     };
   }
@@ -323,7 +338,7 @@ export class SectionDriver {
       return couldNot;
     };
     const preview = (p: NonNullable<ControlBinding["preview"]>) =>
-      previewView({ section: o.section, preview: p, ...this.#facts(state) });
+      previewView({ section: o.section, preview: p, ...this.#facts(state, a.lastList) });
 
     if (a.turnOn !== undefined) {
       const e = ev(a.turnOn);

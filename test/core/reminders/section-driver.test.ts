@@ -255,6 +255,7 @@ it("commits a queued request again under the same operation, and a refused one s
 
 it("shows the now-syncs card once after a Turn on to a new list", async () => {
   const w = setup();
+  w.control.data.bindings[REF] = { state: "off", list: "LFCP · Work" };
   await w.driver.toggle(C, X);
   const [rid] = w.first("preview");
   w.show({ ...PREVIEW, list: "LFCP · Work 2" });
@@ -279,6 +280,26 @@ it("shows the now-syncs card once after a Turn on to a new list", async () => {
     activeList: "Active list: LFCP · Work 2",
   });
   expect("card" in after).toBe(false);
+});
+
+it("names no old list to delete when the section had no list before (another may own the base name)", async () => {
+  const w = setup();
+  await w.driver.toggle(C, X);
+  const [rid] = w.first("preview");
+  w.show({ ...PREVIEW, list: "LFCP · Work 2" });
+  w.event(rid, "applied");
+  const p = await w.view();
+  if (p.kind !== "preview") throw new Error(JSON.stringify(p));
+  expect(p.view.oldList).toBeUndefined();
+  await w.driver.turnOn(C, X, "Work", P1);
+  w.control.data.bindings[REF] = {
+    state: "on",
+    list: "LFCP · Work 2",
+    lastCompleteCheckAt: new Date(NOW).toISOString(),
+  };
+  const v = await w.view();
+  expect(v).toMatchObject({ kind: "status", activeList: "Active list: LFCP · Work 2" });
+  expect("card" in v).toBe(false);
 });
 
 it("does not approve a preview C replaced after it was shown, and offers the new one", async () => {
@@ -358,11 +379,13 @@ it("surfaces a failed drift as a retryable failure, and the changed preview once
 
 it("shows the now-syncs card for each move, keeping the Active list line after dismissal", async () => {
   const w = setup();
-  const move = async (list: string, id: string) => {
+  const move = async (old: string, list: string, id: string) => {
     await w.driver.choose(C, X, "default");
     const [rid = ""] = w.requests("preview").at(-1) ?? [];
     w.show({ ...PREVIEW, id, planHash: `h-${id}`, list });
     w.event(rid, "applied");
+    const p = await w.view();
+    expect(p.kind === "preview" && p.view.oldList).toContain(`The old list “${old}” stays`);
     expect(await w.driver.turnOn(C, X, "Work", { previewId: id, planHash: `h-${id}` })).toEqual({
       kind: "sent",
     });
@@ -373,13 +396,15 @@ it("shows the now-syncs card for each move, keeping the Active list line after d
     };
     const v = await w.view();
     if (v.kind !== "status") throw new Error(JSON.stringify(v));
-    expect(v.card?.text).toContain(`“Work” now syncs to “${list}”.`);
+    expect(v.card?.text).toContain(`“Work” now syncs to “${list}”. The old list “${old}”`);
+    expect(v.card?.text).toContain(`right-click “${old}” → Delete`);
     await w.driver.dismissCard(C, X);
     const after = await w.view();
     expect(after).toMatchObject({ kind: "status", activeList: `Active list: ${list}` });
     expect("card" in after).toBe(false);
   };
+  w.control.data.bindings[REF] = { state: "off", list: "LFCP · Work" };
   await w.driver.toggle(C, X);
-  await move("LFCP · Work 2", "p2");
-  await move("LFCP · Work 3", "p3");
+  await move("LFCP · Work", "LFCP · Work 2", "p2");
+  await move("LFCP · Work 2", "LFCP · Work 3", "p3");
 });

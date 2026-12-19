@@ -205,11 +205,18 @@ describe("previewView", () => {
   });
 
   it("names the old list when the section moves to a new one (U П2, E26 №6)", () => {
+    const preview = { ...PREVIEW, list: "LFCP · Work 3" };
+    const v = previewView({ section: "Work", preview, previousList: "LFCP · Work 2" });
+    expect(v.added).toBe("12 tasks will be added to a new list “LFCP · Work 3”.");
+    expect(v.oldList).toBe(
+      "The old list “LFCP · Work 2” stays as it is: its reminders no longer update; their alarms still fire.",
+    );
+  });
+
+  it("names no old list when the section's earlier list is not known", () => {
     const v = previewView({ section: "Work", preview: { ...PREVIEW, list: "LFCP · Work 2" } });
     expect(v.added).toBe("12 tasks will be added to a new list “LFCP · Work 2”.");
-    expect(v.oldList).toBe(
-      "The old list “LFCP · Work” stays as it is: its reminders no longer update; their alarms still fire.",
-    );
+    expect(v.oldList).toBeUndefined();
   });
 
   it("offers no Turn on on an uncertified macOS, with either wording", () => {
