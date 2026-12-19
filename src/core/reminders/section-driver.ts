@@ -13,7 +13,7 @@
 // view() and calls toggle(), choose(), turnOn(), dismissCard().
 
 import type { ServiceControlPort, ServiceControlStateView } from "@openlfcp/client";
-import { type ResourceId, toBase64url, toHex } from "@openlfcp/core";
+import { fromBase64url, type ResourceId, toBase64url, toHex } from "@openlfcp/core";
 import type { SectionPairings, SectionStart } from "../identity/section-pairing";
 import { uuid7 } from "../identity/section-pairing";
 import {
@@ -244,6 +244,27 @@ export class SectionDriver {
     await this.#save(`${toHex(C)}:${toBase64url(X)}`, (a) =>
       a.turnOn === undefined ? a : { ...a, cardSeen: a.turnOn.rid },
     );
+  }
+
+  /**
+   * The sections of C with something asked and not yet acknowledged (a request queued, or a
+   * preview to ask once paired): the periodic step syncs each, shown in a pane or not.
+   */
+  async queued(C: ResourceId): Promise<ResourceId[]> {
+    const all = (await this.#d.localState().get(REQUESTS_KEY)) as
+      | Record<string, SectionAsked>
+      | undefined;
+    const prefix = `${toHex(C)}:`;
+    const out: ResourceId[] = [];
+    for (const [key, a] of Object.entries(all ?? {})) {
+      if (!key.startsWith(prefix)) continue;
+      const open =
+        (a.want !== undefined && a.preview === undefined) ||
+        (a.preview !== undefined && a.preview.sent !== true) ||
+        (a.turnOn !== undefined && a.turnOn.sent !== true);
+      if (open) out.push(fromBase64url(key.slice(prefix.length)) as ResourceId);
+    }
+    return out;
   }
 
   /** The periodic step (and on every push of C): queued requests again, the preview once paired. */

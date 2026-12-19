@@ -499,6 +499,35 @@ describe("the panel over the section driver", () => {
     expect(sent()).toEqual([]);
   });
 
+  it("an approved Turn on is delivered after the pane is closed or shows another section", async () => {
+    const modal = await openPreview();
+    control.answer = "offline";
+    button(modal.contentEl, "Turn on").click();
+    await settle();
+    expect(modal.showing).toBe(false);
+    expect(sent()).toEqual(["preview:default"]);
+    // The pane closed: its row is no longer in the document.
+    (parent.children[0] as unknown as { isConnected: boolean }).isConnected = false;
+    control.answer = "acknowledged";
+    await reminders.tick();
+    await reminders.tick();
+    expect(sent()).toEqual(["preview:default", 'turn-on:{"previewId":"p1","planHash":"h1"}']);
+    expect(control.commits.filter((c) => c.operation.endsWith(":request"))).toHaveLength(2);
+  });
+
+  it("a queued Turn on is delivered while the pane shows another section", async () => {
+    const modal = await openPreview();
+    control.answer = "offline";
+    button(modal.contentEl, "Turn on").click();
+    await settle();
+    const other = toBase64url(new Uint8Array(32).fill(9));
+    reminders.draw(asEl(el()), { resource: other, title: "Home" });
+    await settle();
+    control.answer = "acknowledged";
+    await reminders.tick();
+    expect(sent()).toEqual(["preview:default", 'turn-on:{"previewId":"p1","planHash":"h1"}']);
+  });
+
   it("the bridge disconnected: the drawn row says Connect Apple Reminders first", async () => {
     const modal = await openPreview();
     button(modal.contentEl, "Turn on").click();

@@ -6,7 +6,7 @@
 // calls tick() on its connect timer: the queued requests of the section
 // drawn are sent again and its status line stays current (E28 times).
 
-import { fromBase64url, type ResourceId, toHex } from "@openlfcp/core";
+import { fromBase64url, type ResourceId, toBase64url, toHex } from "@openlfcp/core";
 import type { App } from "obsidian";
 import type { SectionDriver, SectionPanel } from "../core/reminders/section-driver";
 import { returnsFocus } from "./ui/focus-return";
@@ -82,12 +82,13 @@ export class SectionReminders {
   }
 
   /**
-   * The timer: the drawn section's queued requests again, then its row. Without a bridge
-   * connected here, or with a C this plugin does not interpret (A§3.5a), only the row.
+   * The timer: the queued requests of every section again (an approved Turn on is delivered
+   * with the pane closed or on another section), then the row of the section shown. Without
+   * a bridge connected here, or with a C this plugin does not interpret (A§3.5a), only the row.
    */
   async tick(): Promise<void> {
     const d = this.#drawn;
-    if (d === null || d.el.isConnected === false) return;
+    const shown = d !== null && d.el.isConnected !== false ? d : null;
     const driver = this.host.driver();
     const C = this.host.control();
     if (driver !== null && C !== null) {
@@ -95,9 +96,15 @@ export class SectionReminders {
         .profile(C)
         .then((p) => p.known)
         .catch(() => true);
-      if (known) await driver.sync(C, this.#X(d.target)).catch(() => undefined);
+      if (known) {
+        const Xs = await driver.queued(C).catch(() => [] as ResourceId[]);
+        const refs = new Set(Xs.map((X) => toBase64url(X)));
+        if (shown !== null) refs.add(shown.target.resource);
+        for (const ref of refs)
+          await driver.sync(C, fromBase64url(ref) as ResourceId).catch(() => undefined);
+      }
     }
-    await this.refresh();
+    if (shown !== null) await this.refresh();
   }
 
   #X(t: RemindersTarget): ResourceId {
