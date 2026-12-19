@@ -1525,6 +1525,22 @@ export default class OpenLfcpPlugin extends Plugin {
       const mac = p.name === undefined ? undefined : rosterMac(p.name);
       return mac === undefined ? { known: false } : { known: false, roster: mac };
     },
+    // A§3.5a [Update…]: Obsidian updates plugins from Settings → Community plugins.
+    updatePlugin: () => {
+      // Obsidian's settings modal is not in its typed API.
+      const setting = (this.app as unknown as { setting?: Partial<Record<string, unknown>> })
+        .setting;
+      const open = setting?.open;
+      const tab = setting?.openTabById;
+      if (typeof open !== "function" || typeof tab !== "function") {
+        new Notice(
+          "Shared Tasks: to update it, check for updates in the community plugins settings.",
+        );
+        return;
+      }
+      open.call(setting);
+      tab.call(setting, "community-plugins");
+    },
     mobile: Platform.isMobile,
   });
 

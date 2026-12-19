@@ -37,6 +37,8 @@ export interface SectionRemindersHost {
    * not, the Mac's name there.
    */
   profile(C: ResourceId): Promise<{ readonly known: boolean; readonly roster?: string }>;
+  /** A§3.5a [Update…]: Obsidian's update flow for this plugin (C is not read). */
+  updatePlugin(): void;
   /** U П6: mobile shows only the status line. */
   readonly mobile: boolean;
 }
@@ -154,6 +156,7 @@ export class SectionReminders {
     renderRemindersRow(el, row, {
       toggle: () => void this.#act(target, (d, C, X) => d.toggle(C, X)),
       dismissCard: () => void this.#act(target, (d, C, X) => d.dismissCard(C, X)),
+      updatePlugin: () => this.host.updatePlugin(),
       ...(this.host.mobile ? { statusOnly: true } : {}),
     });
     if (focused !== null) el.querySelector<HTMLElement>(`[${ROW_KEY}="${focused}"]`)?.focus();

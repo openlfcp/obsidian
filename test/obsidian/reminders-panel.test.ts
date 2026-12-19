@@ -80,6 +80,7 @@ function row(r: RemindersRow) {
   renderRemindersRow(asEl(root), r, {
     toggle: () => calls.push("toggle"),
     dismissCard: () => calls.push("dismiss"),
+    updatePlugin: () => calls.push("update"),
   });
   return { root, calls };
 }
@@ -145,6 +146,11 @@ describe("the Show in Reminders row", () => {
       const r = status(facts(f));
       expect(firstLine(r.root)).toBe(text);
       expect(button(r.root, "Show in Reminders").getAttribute("aria-checked")).toBe("true");
+      // A§3.5a: [Update…] goes with "update Shared Tasks", and only with it.
+      const update = r.root.findAll("button").find((b) => b.text === "Update…");
+      expect(update !== undefined).toBe(statusLine(facts(f)).kind === "update-plugin");
+      update?.click();
+      expect(r.calls).toEqual(update === undefined ? [] : ["update"]);
     }
   });
 
@@ -185,7 +191,12 @@ describe("the Show in Reminders row", () => {
     renderRemindersRow(
       asEl(root),
       { kind: "panel", panel: { kind: "status", line: statusLine(facts()) } },
-      { toggle: () => undefined, dismissCard: () => undefined, statusOnly: true },
+      {
+        toggle: () => undefined,
+        dismissCard: () => undefined,
+        updatePlugin: () => undefined,
+        statusOnly: true,
+      },
     );
     expect(root.findAll("button")).toEqual([]);
     expect(firstLine(root)).toBe("Up to date · checked 3 min ago");
@@ -288,6 +299,8 @@ describe("the panel over the section driver", () => {
   let connected: ResourceId | null;
   /** What the roster says of C's profile (A§3.5a). */
   let profile: { known: boolean; roster?: string };
+  /** The times Update… asked for the plugin's update flow. */
+  let updates: number;
 
   beforeEach(() => {
     modals.length = 0;
@@ -298,6 +311,7 @@ describe("the panel over the section driver", () => {
     const store = new Map<string, unknown>();
     connected = C;
     profile = { known: true };
+    updates = 0;
     driver = new SectionDriver({
       pairings: {
         start: async () => ({ kind: "busy" }) as never,
@@ -317,6 +331,7 @@ describe("the panel over the section driver", () => {
       control: () => connected,
       online: () => true,
       profile: async () => profile,
+      updatePlugin: () => void updates++,
       mobile: false,
     });
     parent = el();
@@ -526,6 +541,15 @@ describe("the panel over the section driver", () => {
     control.answer = "acknowledged";
     await reminders.tick();
     expect(sent()).toEqual(["preview:default", 'turn-on:{"previewId":"p1","planHash":"h1"}']);
+  });
+
+  it("a C of a newer profile offers Update…, which opens the plugin's update flow", async () => {
+    profile = { known: false, roster: "MacBook Air" };
+    reminders.draw(asEl(parent), { resource: REF, title: "Work" });
+    await settle();
+    button(parent.children[0] as FakeElement, "Update…").click();
+    expect(updates).toBe(1);
+    expect(sent()).toEqual([]);
   });
 
   it("the bridge disconnected: the drawn row says Connect Apple Reminders first", async () => {

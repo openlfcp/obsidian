@@ -19,6 +19,8 @@ export const SHOW_IN_REMINDERS = "Show in Reminders";
 /** U П2: the toggle without a connected bridge. */
 export const CONNECT_FIRST = "Connect Apple Reminders first";
 export const PREPARING = "Preparing…";
+/** A§3.5a: the action next to a compatibility line that asks to update Shared Tasks. */
+export const UPDATE = "Update…";
 /** The preview of another "Which tasks" could not be asked or read. */
 export const PREVIEW_FAILED = "Couldn't update the preview. Try again.";
 
@@ -32,6 +34,8 @@ export interface RemindersRowHandlers {
   readonly toggle: () => void;
   /** [OK] on the "now syncs to" card. */
   readonly dismissCard: () => void;
+  /** [Update…] next to "update Shared Tasks" (A§3.5a): the plugin's own update flow. */
+  readonly updatePlugin: () => void;
   /** U П6: on mobile only the status line, no toggle. */
   readonly statusOnly?: boolean;
 }
@@ -85,6 +89,7 @@ export function renderRemindersRow(
     line.createSpan({ text: ` — ${PREPARING}`, cls: "openlfcp-reminders-status" });
   else if (p.kind === "status") {
     if (p.line.text !== "") detail(p.line.text).addClass("openlfcp-reminders-status");
+    if (p.line.kind === "update-plugin") button(el, UPDATE, "reminders:update", h.updatePlugin);
     if (p.activeList !== undefined)
       el.createDiv({ text: p.activeList, cls: "setting-item-description" });
     if (p.card !== undefined) {
