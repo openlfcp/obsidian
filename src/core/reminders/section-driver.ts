@@ -157,6 +157,8 @@ export class SectionDriver {
       await this.sync(C, X);
       return undefined;
     }
+    // A§3.5a: a bridge that does not run pair-section is not asked; view() says Update LFCP Bridge.
+    if (state !== undefined && !this.#runs(state, "pair-section")) return undefined;
     const r = await this.#d.pairings.start(C, X);
     // Busy with this section's own pairing: it goes on; busy with another's, nothing waits.
     const ours =
@@ -369,7 +371,9 @@ export class SectionDriver {
       return { kind: "preparing" };
     }
     if (a.want === undefined) return { kind: "off" };
-    if (state !== undefined && SectionDriver.paired(state, ref) && !this.#runs(state, "preview"))
+    const needs =
+      state !== undefined && SectionDriver.paired(state, ref) ? "preview" : "pair-section";
+    if (state !== undefined && !this.#runs(state, needs))
       return { kind: "failed", message: updateBridge(state.service), retry: false };
     const p = (await this.#d.pairings.all())[c];
     if (p !== undefined && p.binding === ref && PAIR_FAILED.has(p.state)) return couldNot;

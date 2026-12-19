@@ -328,3 +328,12 @@ it("shows only the roster-based update line for a C of a newer profile (A§3.5a)
     line: { kind: "offline" },
   });
 });
+
+it("does not start pairing when the bridge does not run pair-section, and says Update LFCP Bridge", async () => {
+  const w = setup({ paired: false, ops: ["preview", "turn-on"] });
+  expect(await w.driver.toggle(C, X)).toBeUndefined();
+  expect(w.starts).toEqual([]);
+  const v = await w.view();
+  expect(v).toMatchObject({ kind: "failed", retry: false });
+  expect(v.kind === "failed" && v.message).toContain("Update LFCP Bridge");
+});
