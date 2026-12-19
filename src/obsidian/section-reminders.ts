@@ -10,7 +10,9 @@ import { fromBase64url, type ResourceId, toBase64url, toHex } from "@openlfcp/co
 import type { App } from "obsidian";
 import type { SectionDriver, SectionPanel } from "../core/reminders/section-driver";
 import { removeDialog, turnOffDialog } from "../core/reminders/section-lifecycle";
+import type { QuestionPanel, SectionQuestions } from "../core/reminders/section-questions";
 import { returnsFocus } from "./ui/focus-return";
+import { type QuestionHandlers, renderQuestions } from "./ui/question-card";
 import {
   ConfirmModal,
   RemindersPreviewModal,
@@ -30,6 +32,8 @@ export interface SectionRemindersHost {
   app(): App;
   /** The section driver; null while Shared Tasks is not ready. */
   driver(): SectionDriver | null;
+  /** The section's questions and answers (U П3); null while Shared Tasks is not ready. */
+  questions(): SectionQuestions | null;
   /** The control Resource C of the bridge connected here, or null (U П2 "Connect Apple Reminders first"). */
   control(): ResourceId | null;
   /** This Obsidian has a network connection. */
@@ -45,6 +49,12 @@ export interface SectionRemindersHost {
   exportDiagnostics(): void;
   /** U П6: mobile shows only the status line. */
   readonly mobile: boolean;
+}
+
+interface Drawn {
+  readonly el: HTMLElement;
+  readonly cards: HTMLElement;
+  readonly target: RemindersTarget;
 }
 
 type PreviewPanel = Extract<SectionPanel, { kind: "preview" | "changed" }>;
@@ -68,7 +78,9 @@ export function remindersTarget(
 export class SectionReminders {
   /** The last row of each section drawn (by `<C or "">:<X>`): drawn at once on the next draw. */
   readonly #rows = new Map<string, RemindersRow>();
-  #drawn: { readonly el: HTMLElement; readonly target: RemindersTarget } | null = null;
+  /** The last question panel of each section drawn, like #rows. */
+  readonly #cards = new Map<string, QuestionPanel>();
+  #drawn: Drawn | null = null;
   #modal: { readonly key: string; readonly modal: RemindersPreviewModal } | null = null;
 
   constructor(private readonly host: SectionRemindersHost) {}
@@ -81,9 +93,12 @@ export class SectionReminders {
   /** Draws the row of `target` into `parent` (the pane's card), then reads it again. */
   draw(parent: HTMLElement, target: RemindersTarget): void {
     const el = parent.createDiv({ cls: "openlfcp-reminders" });
-    this.#drawn = { el, target };
+    const cards = parent.createDiv({ cls: "openlfcp-questions" });
+    this.#drawn = { el, cards, target };
     const row = this.#rows.get(this.#key(target));
     if (row !== undefined) this.#render(el, target, row);
+    const card = this.#cards.get(this.#key(target));
+    if (card !== undefined) this.#renderCards(cards, target, card);
     void this.refresh().catch(() => undefined);
   }
 
@@ -108,6 +123,10 @@ export class SectionReminders {
         if (shown !== null) refs.add(shown.target.resource);
         for (const ref of refs)
           await driver.sync(C, fromBase64url(ref) as ResourceId).catch(() => undefined);
+        // Answers saved offline go again, shown or not (U П3 "Saved — will be sent…").
+        const questions = this.host.questions();
+        const answered = await questions?.queued(C).catch(() => [] as ResourceId[]);
+        for (const X of answered ?? []) await questions?.flush(C, X).catch(() => undefined);
       }
     }
     if (shown !== null) await this.refresh();
@@ -125,6 +144,7 @@ export class SectionReminders {
     if (row === null) return;
     this.#rows.set(this.#key(d.target), row);
     if (this.#drawn?.el === d.el) this.#render(d.el, d.target, row);
+    await this.#refreshCards(d, row);
     if (row.kind === "panel" && (row.panel.kind === "preview" || row.panel.kind === "changed"))
       this.#preview(d.target, row.panel);
     else if (row.kind === "panel" && row.panel.kind === "failed") {
@@ -151,6 +171,44 @@ export class SectionReminders {
       ...roster,
     });
     return { kind: "panel", panel };
+  }
+
+  /** U П3: the questions of a section whose binding exists; mobile shows only the status line. */
+  async #refreshCards(d: Drawn, row: RemindersRow): Promise<void> {
+    const questions = this.host.questions();
+    const C = this.host.control();
+    if (this.host.mobile || questions === null || C === null) return;
+    const key = this.#key(d.target);
+    const bound = row.kind === "panel" && row.panel.kind === "status";
+    const panel: QuestionPanel = bound
+      ? await questions.view(C, this.#X(d.target), { section: d.target.title })
+      : { lines: [] };
+    this.#cards.set(key, panel);
+    if (this.#drawn?.cards === d.cards) this.#renderCards(d.cards, d.target, panel);
+  }
+
+  #renderCards(el: HTMLElement, target: RemindersTarget, panel: QuestionPanel): void {
+    const act = (run: (q: SectionQuestions, C: ResourceId, X: ResourceId) => Promise<unknown>) => {
+      const q = this.host.questions();
+      const C = this.host.control();
+      if (q === null || C === null) return;
+      void run(q, C, this.#X(target))
+        .catch(() => undefined)
+        .then(() => this.refresh())
+        .catch(() => undefined);
+    };
+    const active = el.ownerDocument?.activeElement ?? null;
+    const focused = active !== null && el.contains(active) ? active.getAttribute(ROW_KEY) : null;
+    const handlers: QuestionHandlers = {
+      answer: (qid, snapshotHash, choice) =>
+        act((q, C, X) => q.answer(C, X, { qid, snapshotHash }, choice)),
+      decideLater: (qid) => act((q, C, X) => q.decideLater(C, X, qid)),
+      showAgain: (qid) => act((q, C, X) => q.showAgain(C, X, qid)),
+      acknowledge: (qid) => act((q, C, X) => q.acknowledge(C, X, qid)),
+      exportDiagnostics: () => this.host.exportDiagnostics(),
+    };
+    renderQuestions(el, panel, handlers);
+    if (focused !== null) el.querySelector<HTMLElement>(`[${ROW_KEY}="${focused}"]`)?.focus();
   }
 
   #render(el: HTMLElement, target: RemindersTarget, row: RemindersRow): void {

@@ -106,6 +106,7 @@ beforeEach(() => {
   reminders = new SectionReminders({
     app: () => new App() as never,
     driver: () => driver,
+    questions: () => null,
     control: () => C,
     online: () => true,
     profile: async () => ({ known: true }),

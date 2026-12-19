@@ -7,6 +7,7 @@ import { type ResourceId, toBase64url } from "@openlfcp/core";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { SectionPanel } from "../../src/core/reminders/section-driver";
 import { SectionDriver } from "../../src/core/reminders/section-driver";
+import { SectionQuestions } from "../../src/core/reminders/section-questions";
 import {
   type ControlPreview,
   type ControlService,
@@ -376,6 +377,7 @@ describe("the panel over the section driver", () => {
     reminders = new SectionReminders({
       app: () => new App() as never,
       driver: () => driver,
+      questions: () => null,
       control: () => connected,
       online: () => true,
       profile: async () => profile,
@@ -615,5 +617,50 @@ describe("the panel over the section driver", () => {
     await reminders.tick();
     expect(row.textContent).toContain("Connect Apple Reminders first");
     expect(button(row, "Show in Reminders").getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("mobile shows the status only: no question card, no answer controls", async () => {
+    const store = new Map<string, unknown>();
+    const questions = new SectionQuestions({
+      control: async () => control,
+      localState: () => ({
+        get: async (k) => store.get(k),
+        update: async (k, change) => void store.set(k, change(store.get(k))),
+      }),
+      now: () => NOW,
+    });
+    control.data.bindings[REF] = { ...ON, lastCompleteCheckAt: new Date(NOW).toISOString() };
+    control.data.questions.q1 = {
+      binding: REF,
+      kind: "unlink-deleted",
+      snapshotHash: "h1",
+      items: [],
+      counts: { deleted_in_apple: 4 },
+      options: ["accept", "recreate"],
+      at: new Date(NOW).toISOString(),
+    };
+    const draw = async (mobile: boolean) => {
+      const root = el();
+      new SectionReminders({
+        app: () => new App() as never,
+        driver: () => driver,
+        questions: () => questions,
+        control: () => connected,
+        online: () => true,
+        profile: async () => profile,
+        updatePlugin: () => void updates++,
+        exportDiagnostics: () => undefined,
+        mobile,
+      }).draw(asEl(root), { resource: REF, title: "Work" });
+      await settle();
+      return root;
+    };
+    const desktop = await draw(false);
+    expect(desktop.textContent).toContain("Stop syncing them");
+    const phone = await draw(true);
+    expect(firstLine(phone.children[0] as FakeElement)).toBe("Up to date · checked just now");
+    expect(phone.textContent).not.toContain("Stop syncing them");
+    expect(phone.textContent).not.toContain("deleted in Reminders");
+    expect(phone.findAll("button")).toEqual([]);
   });
 });

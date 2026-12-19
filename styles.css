@@ -715,3 +715,13 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* MVP 0.6 U П3: the question card of a section and the lines about its answer. */
+.openlfcp-question-examples {
+  margin: 0 0 var(--size-4-2);
+}
+
+.openlfcp-question-note {
+  font-style: italic;
+  color: var(--text-muted);
+}
