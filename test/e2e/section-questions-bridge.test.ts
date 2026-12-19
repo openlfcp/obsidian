@@ -19,7 +19,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadControlChain } from "@openlfcp/client";
+import { connectionNetwork, fetchDeks, loadControlChain, syncChain } from "@openlfcp/client";
 import type { ResourceId } from "@openlfcp/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { packDir, packMismatch, readLock } from "../../scripts/bridge-test-host.mjs";
@@ -105,6 +105,27 @@ it("two answers give one applied; a stale answer gives a new question", async (c
   if (port === undefined) throw new Error("C not open");
   // The second device: paired with the Mac, registered in C by the Mac's upkeep (§7.4), then it
   // opens C by its own upkeep.
+  // What the doc names: the device syncs C's chain and fetches its keys with its own keys.
+  const syncOn = async (who: LiveInstallation): Promise<string> => {
+    const c = who.runtime.collaborationContext();
+    if (c === null) return "no context";
+    try {
+      const net = connectionNetwork({ now: c.now, webSocket: who.network.factory });
+      const ch = await net.connect(c.principal.signer, who.url);
+      try {
+        const synced = await syncChain(c.storage, ch, C);
+        await fetchDeks(c.storage, c.secrets, ch, synced, {
+          signer: c.principal.signer,
+          agreement: c.principal.agreement,
+        });
+      } finally {
+        ch.close();
+      }
+      return `opened: ${await who.runtime.openControl?.(C, who.url)}`;
+    } catch (e) {
+      return `${(e as Error).name}: ${(e as Error).message}`;
+    }
+  };
   await pairDevice(mac, phone, "full");
   let last = "";
   await until(
@@ -130,7 +151,7 @@ it("two answers give one applied; a stale answer gives a new question", async (c
         own: u.issues,
         macChain: await chainOf(mac),
         phoneChain: await chainOf(phone),
-        roster: (await phone.service.identity?.()) !== undefined,
+        sync: await syncOn(phone),
         macDeks: await mac.runtime.storage?.outbound.list(C).then((l) => l.length),
       });
       if (phone.runtime.controlPort?.(C) !== undefined) return true;
