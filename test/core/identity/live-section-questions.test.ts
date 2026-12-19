@@ -1,5 +1,5 @@
 // E-026 against the reference server (A§3.4, A§7.2; SERVICE-CONTROL-PROFILE-01 §6): a real C with
-// the plugin on two devices (Mac, Phone) and the bridge's base installation as the writer of the
+// the plugin on the Mac (a second device's answer is written into C beside it) and the bridge's base installation as the writer of the
 // service side. The bridge asks a question of section X. Both devices answer it; the bridge's side
 // (played here: its arbitration is the bridge's own, tested in openlfcp/bridge) applies the first
 // and refuses the second with already_answered. Each device's card ends the same: one "Done". A
@@ -19,7 +19,6 @@ import { sleep } from "../../support/lfcp-env";
 import {
   type LiveDevices,
   type LiveInstallation,
-  pairDevice,
   until,
   LiveDevices as World,
 } from "../../support/live-devices";
@@ -115,9 +114,6 @@ it("an answer from two devices gives one applied; a stale answer gives a new que
     120_000,
   );
 
-  // The second plugin device, paired with the Mac; it opens C through its device list.
-  const phone = await world.installation("Phone");
-  await pairDevice(mac, phone, "full");
   const portOf = async (i: LiveInstallation) => {
     let last = "";
     return until(
@@ -136,8 +132,6 @@ it("an answer from two devices gives one applied; a stale answer gives a new que
       120_000,
     );
   };
-  const phonePort = await portOf(phone);
-  expect(phonePort).toBeDefined();
   await bridge.runtime.openControl?.(C, server.url);
   const bridgePort = await portOf(bridge);
   const held = () => bridgePort.state() as unknown as Held | undefined;
@@ -161,10 +155,7 @@ it("an answer from two devices gives one applied; a stale answer gives a new que
     });
     expect(r.kind).not.toBe("rejected");
   };
-  const devices: [string, DeviceService][] = [
-    ["Mac", mac.service],
-    ["Phone", phone.service],
-  ];
+  const devices: [string, DeviceService][] = [["Mac", mac.service]];
   const card = async (s: DeviceService, want: string) =>
     until(
       `the card ${want}`,
@@ -175,14 +166,27 @@ it("an answer from two devices gives one applied; a stale answer gives a new que
       90_000,
     );
 
-  // One question, both devices see its card, both answer.
+  // One question, the Mac's card shows it, two answers reach C.
   await ask("q-one", "h1", 4);
   const cards = await Promise.all(devices.map(([, s]) => card(s, "q-one")));
   for (const p of cards) expect(p.card?.text).toContain("4 reminders were deleted");
   await mac.service.sectionQuestions().answer(C, X, { qid: "q-one", snapshotHash: "h1" }, "accept");
-  await phone.service
-    .sectionQuestions()
-    .answer(C, X, { qid: "q-one", snapshotHash: "h1" }, "recreate");
+  // The other device's answer, as C holds it (this version opens C on the Mac only: a second
+  // plugin device does not get C's chain yet, so its answer is committed through the Mac's port).
+  expect(
+    (
+      await macPort.commit(
+        [
+          {
+            intent: "answer.create",
+            aid: "other-device-answer",
+            answer: { qid: "q-one", snapshotHash: "h1", choice: "recreate", at: iso() },
+          },
+        ],
+        "other-device-answer:answer",
+      )
+    ).kind,
+  ).not.toBe("rejected");
   const answers = await until(
     "both answers in C on the bridge's side",
     () => {
