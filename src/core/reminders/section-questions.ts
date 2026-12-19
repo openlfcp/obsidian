@@ -478,7 +478,15 @@ export class SectionQuestions {
 
   /** [OK] on a line that told how a question ended. */
   async acknowledge(C: ResourceId, X: ResourceId, qid: string): Promise<void> {
-    await this.#save(this.#key(C, X), (a) => ({ ...a, read: last(a.read, qid) }));
+    await this.#save(this.#key(C, X), (a) => {
+      const { [qid]: _gone, ...answers } = a.answers ?? {};
+      return {
+        ...a,
+        answers,
+        seen: (a.seen ?? []).filter((q) => q !== qid),
+        read: (a.read ?? []).filter((q) => q !== qid),
+      };
+    });
   }
 
   /** What the section shows of its questions (U П3), from C and this device's journal. */
@@ -535,7 +543,10 @@ export class SectionQuestions {
           line(qid, q?.superseded?.by === "vanished" ? BY_ITSELF : DONE, true);
           break;
         case "stale":
-          line(qid, q?.superseded?.by === "vanished" ? BY_ITSELF : STALE, true);
+          if (q?.superseded?.by === "vanished") line(qid, BY_ITSELF, true);
+          else if (q?.superseded?.by === "answered")
+            line(qid, `Couldn't apply: ${ev?.detail ?? readable(ev?.code)}.`, true, true);
+          else line(qid, STALE, true);
           break;
         case "answered-first":
           line(
@@ -564,7 +575,9 @@ export class SectionQuestions {
     // The card: the oldest open question this device has not answered or put off.
     const answering = (qid: string) => {
       const w = mine.answers?.[qid];
-      return w !== undefined && UNDER_WAY.has(outcomeOf(w, state.events?.[w.aid]));
+      if (w === undefined) return false;
+      const out = outcomeOf(w, state.events?.[w.aid]);
+      return UNDER_WAY.has(out) || out === "answered-first";
     };
     const next = open.find(([qid]) => !answering(qid));
     if (next === undefined) return { lines };

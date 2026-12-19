@@ -249,6 +249,16 @@ describe("the life of an answer", () => {
     expect((await view()).lines).toEqual([]);
   });
 
+  it("acknowledging more outcomes than the marker limit keeps every one dismissed", async () => {
+    for (let i = 0; i < 60; i++) {
+      const id = `p${i}`;
+      ask(id, q("backlog", { backlog: 1 }, { superseded: { by: "vanished" } }));
+      await questions.answer(C, X, { qid: id, snapshotHash: "h1" }, "accept");
+      await questions.acknowledge(C, X, id);
+    }
+    expect((await view()).lines).toEqual([]);
+  });
+
   it("commits an offline answer again under the same operation, once", async () => {
     control.answer = "queued";
     await answer();
@@ -299,6 +309,21 @@ describe("the life of an answer", () => {
     await answer();
     control.data.events[answerOf()] = { state: "stale" };
     expect(await lines()).toEqual(["Things changed — here's the updated question."]);
+  });
+
+  it("an incomplete restore failed without a replacement is Couldn't apply", async () => {
+    await answer();
+    control.data.events[answerOf()] = { state: "failed", code: "snapshot_changed" };
+    ask("q1", q("unlink-deleted", { deleted_in_apple: 4 }, { superseded: { by: "answered" } }));
+    const v = await view();
+    expect(v.lines.map((l) => l.text)).toEqual(["Couldn't apply: snapshot changed."]);
+  });
+
+  it("an answer refused as already answered does not hide the next question", async () => {
+    ask("q2", q("backlog", { backlog: 250 }, { at: "2026-12-19T09:10:00Z" }));
+    await answer("q1", "accept");
+    control.data.events[answerOf()] = { state: "failed", code: "already_answered" };
+    expect((await view()).card?.qid).toBe("q2");
   });
 
   it("Restore waits for the other question of the section", async () => {
