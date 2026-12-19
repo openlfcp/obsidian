@@ -132,6 +132,11 @@ it("asks a preview, shows it with its labels and reasons, and turns on with its 
   expect(await w.view()).toEqual({
     kind: "status",
     line: { kind: "up-to-date", text: "Up to date · checked 3 min ago" },
+    // This bridge does not run turn-off (A§3.5a): the toggle does not act.
+    controls: {
+      toggle: "locked",
+      why: "Update LFCP Bridge on MacBook Air to use this (menu → Check for Updates…)",
+    },
   });
 });
 
@@ -360,6 +365,7 @@ it("shows only the roster-based update line for a C of a newer profile (A§3.5a)
   expect(await w.driver.view(C, X, { ...o, online: true })).toEqual({
     kind: "status",
     line: { kind: "update-plugin", text: "Reminders bridge · MacBook Air — update Shared Tasks" },
+    controls: { toggle: "locked" },
   });
   expect(await w.driver.view(C, X, { ...o, online: false })).toMatchObject({
     line: { kind: "offline" },
@@ -437,4 +443,51 @@ it("Cancel in the preview shows the section off again and asks nothing more", as
   await w.driver.sync(C, X);
   expect(w.requests("preview")).toHaveLength(1);
   expect(w.requests("turn-on")).toHaveLength(0);
+});
+
+it("an old ready pair-section does not pair a removed binding without approvals", () => {
+  const state = {
+    requests: { r1: { op: "pair-section", binding: "ref" } },
+    events: { r1: { state: "ready" } },
+    cancels: {},
+    approvals: { a1: { role: "section", resource: "ref", revoked: true } },
+    bindings: { ref: { state: "removed" } },
+  } as unknown as Parameters<typeof SectionDriver.paired>[0];
+  expect(SectionDriver.paired(state, "ref")).toBe(false);
+});
+
+it("an old ready does not pair a removed binding while its replacement pairing is not ready", () => {
+  const state = {
+    requests: {
+      r1: { op: "pair-section", binding: "ref" },
+      r2: { op: "pair-section", binding: "ref" },
+    },
+    events: { r1: { state: "ready" } },
+    cancels: {},
+    approvals: {
+      a1: { role: "section", resource: "ref", revoked: true },
+      a2: { role: "section", resource: "ref", revoked: false },
+    },
+    bindings: { ref: { state: "removed" } },
+  } as unknown as Parameters<typeof SectionDriver.paired>[0];
+  expect(SectionDriver.paired(state, "ref")).toBe(false);
+});
+
+it("an old ready does not stand in for the replacement pairing between its approval and its own ready", () => {
+  const state = {
+    requests: {
+      "0001": { op: "pair-section", binding: "ref" },
+      "0002": { op: "pair-section", binding: "ref" },
+    },
+    events: { "0001": { state: "ready" }, "0002": { state: "approved" } },
+    cancels: {},
+    approvals: {
+      a1: { role: "section", resource: "ref", revoked: true },
+      a2: { role: "section", resource: "ref", revoked: false },
+    },
+    bindings: { ref: { state: "off" } },
+  } as unknown as Parameters<typeof SectionDriver.paired>[0];
+  expect(SectionDriver.paired(state, "ref")).toBe(false);
+  (state.events as Record<string, { state: string }>)["0002"] = { state: "ready" };
+  expect(SectionDriver.paired(state, "ref")).toBe(true);
 });

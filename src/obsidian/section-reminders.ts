@@ -9,10 +9,12 @@
 import { fromBase64url, type ResourceId, toBase64url, toHex } from "@openlfcp/core";
 import type { App } from "obsidian";
 import type { SectionDriver, SectionPanel } from "../core/reminders/section-driver";
+import { removeDialog, turnOffDialog } from "../core/reminders/section-lifecycle";
 import type { QuestionPanel, SectionQuestions } from "../core/reminders/section-questions";
 import { returnsFocus } from "./ui/focus-return";
 import { type QuestionHandlers, renderQuestions } from "./ui/question-card";
 import {
+  ConfirmModal,
   RemindersPreviewModal,
   type RemindersRow,
   ROW_KEY,
@@ -32,8 +34,6 @@ export interface SectionRemindersHost {
   driver(): SectionDriver | null;
   /** The section's questions and answers (U П3); null while Shared Tasks is not ready. */
   questions(): SectionQuestions | null;
-  /** [Export diagnostics] on a helper card; absent where the plugin offers none. */
-  exportDiagnostics?(): void;
   /** The control Resource C of the bridge connected here, or null (U П2 "Connect Apple Reminders first"). */
   control(): ResourceId | null;
   /** This Obsidian has a network connection. */
@@ -45,6 +45,8 @@ export interface SectionRemindersHost {
   profile(C: ResourceId): Promise<{ readonly known: boolean; readonly roster?: string }>;
   /** A§3.5a [Update…]: Obsidian's update flow for this plugin (C is not read). */
   updatePlugin(): void;
+  /** "Export diagnostics" of a notice (LFCP-02-065). */
+  exportDiagnostics(): void;
   /** U П6: mobile shows only the status line. */
   readonly mobile: boolean;
 }
@@ -203,9 +205,7 @@ export class SectionReminders {
       decideLater: (qid) => act((q, C, X) => q.decideLater(C, X, qid)),
       showAgain: (qid) => act((q, C, X) => q.showAgain(C, X, qid)),
       acknowledge: (qid) => act((q, C, X) => q.acknowledge(C, X, qid)),
-      ...(this.host.exportDiagnostics === undefined
-        ? {}
-        : { exportDiagnostics: () => this.host.exportDiagnostics?.() }),
+      exportDiagnostics: () => this.host.exportDiagnostics(),
     };
     renderQuestions(el, panel, handlers);
     if (focused !== null) el.querySelector<HTMLElement>(`[${ROW_KEY}="${focused}"]`)?.focus();
@@ -219,9 +219,38 @@ export class SectionReminders {
       toggle: () => void this.#act(target, (d, C, X) => d.toggle(C, X)),
       dismissCard: () => void this.#act(target, (d, C, X) => d.dismissCard(C, X)),
       updatePlugin: () => this.host.updatePlugin(),
+      turnOff: () =>
+        this.#confirm(turnOffDialog(target.title), () =>
+          this.#act(target, (d, C, X) => d.turnOff(C, X)),
+        ),
+      turnOnAgain: () => void this.#act(target, (d, C, X) => d.turnOnAgain(C, X)),
+      remove: () => {
+        const list =
+          row.kind === "panel" && row.panel.kind === "status" ? row.panel.controls.list : undefined;
+        this.#confirm(removeDialog(target.title, list), () =>
+          this.#act(target, (d, C, X) => d.remove(C, X)),
+        );
+      },
+      notice: (action) => {
+        if (action === "export-diagnostics") return this.host.exportDiagnostics();
+        void this.#act(target, (d, C, X) =>
+          action === "try-again"
+            ? d.tryAgain(C, X)
+            : action === "remove-anyway"
+              ? d.remove(C, X, true)
+              : d.dismissNotice(C, X),
+        );
+      },
       ...(this.host.mobile ? { statusOnly: true } : {}),
     });
     if (focused !== null) el.querySelector<HTMLElement>(`[${ROW_KEY}="${focused}"]`)?.focus();
+  }
+
+  #confirm(
+    words: { readonly title: string; readonly body: string; readonly confirm: string },
+    run: () => Promise<void>,
+  ): void {
+    returnsFocus(new ConfirmModal(this.host.app(), words, () => void run())).open();
   }
 
   async #act(

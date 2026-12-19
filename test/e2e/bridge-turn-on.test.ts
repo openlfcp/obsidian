@@ -189,6 +189,73 @@ it("previews a section and turns it on with its planHash: the host accepts it", 
   expect(upToDate).toMatchObject({ kind: done.kind, line: { kind: "up-to-date" } });
   expect((port.state() as CState).bindings?.[ref]?.lastCompleteCheckAt).toBeDefined();
 
+  // Turn off (E-034): the bridge holds the section, the row reads Off with its list kept.
+  const wait = async (
+    what: string,
+    pick: (v: Awaited<ReturnType<typeof driver.view>>) => unknown,
+  ) => {
+    let last = "";
+    try {
+      return await until(
+        what,
+        async () => {
+          await driver.sync(C, X);
+          const v = await driver.view(C, X, { section: "Work", online: true });
+          if (v.kind === "failed") throw new Error(`${what}: ${v.message}`);
+          last = JSON.stringify({
+            v,
+            c: (port.state() as CState).bindings?.[ref],
+            req: (port.state() as { requests?: unknown }).requests,
+            ev: (port.state() as CState).events,
+          });
+          return pick(v) ? v : (await sleep(250), undefined);
+        },
+        60_000,
+      );
+    } catch (e) {
+      throw new Error(
+        `${(e as Error).message}; last: ${last}; host stderr: ${h.stderr().slice(-1500)}`,
+      );
+    }
+  };
+  expect(upToDate.kind === "status" && upToDate.controls).toMatchObject({ toggle: "on" });
+  expect(await driver.turnOff(C, X)).toBe(true);
+  const off = await wait(
+    "the section off",
+    (v) => v.kind === "status" && v.line.kind === "off" && v.controls.toggle === "off",
+  );
+  expect(off.kind === "status" && off.controls).toMatchObject({
+    toggle: "off",
+    remove: true,
+    note: expect.stringContaining("their alarms still fire"),
+  });
+  expect((port.state() as CState).bindings?.[ref]).toMatchObject({ list: "LFCP · Work" });
+
+  // Turn on again: the same list, no preview, no pairing.
+  expect(await driver.turnOnAgain(C, X)).toBe(true);
+  await wait(
+    "the section on again",
+    (v) => v.kind === "status" && v.line.kind !== "off" && v.controls.toggle === "on",
+  );
+
+  // Remove (E-034): nothing is unresolved, so the bridge applies it. The section's approval is
+  // revoked by the plugin after (A§5.3, E-024), not here: the row waits for it, locked.
+  expect(await driver.remove(C, X)).toBe(true);
+  const removed = await wait(
+    "the section removal finishing",
+    (v) =>
+      v.kind === "status" &&
+      v.controls.toggle === "locked" &&
+      (v.controls.notice?.text.includes("Finishing removal") ?? false),
+  );
+  expect(removed).toMatchObject({ kind: "status" });
+  // C.lifecycle names the removed binding and its generation: the revocation of the section's
+  // Principal is the plugin's (A§5.3, E-024).
+  expect((port.state() as { lifecycle?: unknown }).lifecycle).toMatchObject({
+    op: "remove",
+    bindings: [{ binding: ref }],
+  });
+
   // SIGTERM: the host exits 0 and leaves nothing outside its state directory.
   expect(await h.stop()).toEqual({ code: 0, signal: null });
   expect(readdirSync(join(dir, "home"))).toEqual([]);
