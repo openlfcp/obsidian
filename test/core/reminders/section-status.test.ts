@@ -104,10 +104,14 @@ describe("statusLine", () => {
 
   it("words the version mismatches of A§3.5a", () => {
     // A newer profile: C is not interpreted, its status not read.
-    const profile = ok({ profileKnown: false, status: { heartbeatAt: at(HEARD_MS * 2) } });
+    const profile = ok({
+      profileKnown: false,
+      roster: "MacBook Air",
+      status: { heartbeatAt: at(HEARD_MS * 2) },
+    });
     expect(statusLine(profile)).toEqual({
       kind: "update-plugin",
-      text: "Update Shared Tasks to see this",
+      text: "Reminders bridge · MacBook Air — update Shared Tasks",
     });
     const state = ok({ binding: { ...ok().binding, state: "frozen" } });
     expect(statusLine(state).kind).toBe("update-plugin");

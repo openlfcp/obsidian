@@ -17,6 +17,7 @@ import { type ResourceId, toBase64url, toHex } from "@openlfcp/core";
 import type { SectionPairings, SectionStart } from "../identity/section-pairing";
 import { uuid7 } from "../identity/section-pairing";
 import {
+  activeListLine,
   baseListName,
   type ControlBinding,
   type ControlService,
@@ -66,10 +67,19 @@ export type SectionPanel =
   | {
       readonly kind: "status";
       readonly line: StatusLine;
-      readonly card?: { readonly text: string; readonly activeList: string };
+      /** U П2 "Active list: …" in the details, while the binding's list is not the base name. */
+      readonly activeList?: string;
+      /** The "now syncs to" card, shown once. */
+      readonly card?: { readonly text: string };
     }
   /** U П2 "Couldn't connect “Work” to Reminders." [Try again] (`retry`), or why not. */
   | { readonly kind: "failed"; readonly message: string; readonly retry: boolean };
+
+/** [Turn on]'s outcome; `replaced`: C shows another preview than the one approved, to confirm. */
+export type TurnOnResult =
+  | { readonly kind: "sent" }
+  | { readonly kind: "unavailable" }
+  | { readonly kind: "replaced"; readonly view: PreviewView };
 
 export interface SectionDriverDeps {
   readonly pairings: Pick<SectionPairings, "start" | "all">;
@@ -158,20 +168,28 @@ export class SectionDriver {
   /** "Which tasks" changed in the preview: a new preview with that filter. */
   async choose(C: ResourceId, X: ResourceId, filter: FilterMode): Promise<void> {
     const key = `${toHex(C)}:${toBase64url(X)}`;
-    await this.#save(key, ({ preview: _, ...a }) => ({ ...a, want: filter }));
+    // A Turn on of the earlier filter is superseded: the new preview is followed instead.
+    await this.#save(key, ({ preview: _, turnOn: _t, ...a }) => ({ ...a, want: filter }));
     await this.sync(C, X);
   }
 
-  /** [Turn on]: approves the preview C shows now, by its id and planHash. */
-  async turnOn(C: ResourceId, X: ResourceId, section: string): Promise<boolean> {
+  /** [Turn on]: approves the preview shown to the person, only if C still shows it. */
+  async turnOn(
+    C: ResourceId,
+    X: ResourceId,
+    section: string,
+    shown: Pick<PreviewView, "previewId" | "planHash">,
+  ): Promise<TurnOnResult> {
     const ref = toBase64url(X);
     const key = `${toHex(C)}:${ref}`;
     const port = await this.#d.control(C);
     const state = port?.state() as State | undefined;
     const p = state?.bindings?.[ref]?.preview;
-    if (port === undefined || p === undefined) return false;
+    if (port === undefined || p === undefined) return { kind: "unavailable" };
     const view = previewView({ section, preview: p, ...this.#facts(state) });
-    if (!view.turnOn) return false;
+    if (p.id !== shown.previewId || p.planHash !== shown.planHash)
+      return { kind: "replaced", view };
+    if (!view.turnOn) return { kind: "unavailable" };
     const now = this.#d.now();
     const asked = await this.#save(key, (a) => ({
       ...a,
@@ -185,7 +203,7 @@ export class SectionDriver {
       },
     }));
     await this.#send(port, key, ref, "turn-on", asked.turnOn);
-    return true;
+    return { kind: "sent" };
   }
 
   /** The "now syncs to" card was read (shown once). */
@@ -263,8 +281,20 @@ export class SectionDriver {
   async view(
     C: ResourceId,
     X: ResourceId,
-    o: { readonly section: string; readonly online: boolean; readonly profileKnown?: boolean },
+    o: {
+      readonly section: string;
+      readonly online: boolean;
+      readonly profileKnown?: boolean;
+      /** The Mac's name from the roster (A§3.5a), for a C this plugin does not interpret. */
+      readonly roster?: string;
+    },
   ): Promise<SectionPanel> {
+    // A§3.5a: a newer profile is not interpreted; only the local, roster-based line is shown.
+    if (o.profileKnown === false) {
+      const facts = { now: this.#d.now(), online: o.online, profileKnown: false } as const;
+      const roster = o.roster === undefined ? {} : { roster: o.roster };
+      return { kind: "status", line: statusLine({ ...facts, ...roster }) };
+    }
     const ref = toBase64url(X);
     const c = toHex(C);
     const a = await this.#asked(`${c}:${ref}`);
@@ -309,7 +339,7 @@ export class SectionDriver {
       const line = statusLine({
         now: this.#d.now(),
         online: o.online,
-        profileKnown: o.profileKnown ?? true,
+        profileKnown: true,
         ...(state?.service === undefined ? {} : { service: state.service }),
         ...(state?.status === undefined ? {} : { status: state.status }),
         binding: b,
@@ -317,9 +347,18 @@ export class SectionDriver {
       const t = a.turnOn;
       const moved =
         t?.oldList !== undefined && b.list === t.list && b.state === "on" && a.cardSeen !== true;
+      const active =
+        b.list === undefined || b.list === baseListName(o.section)
+          ? {}
+          : { activeList: activeListLine(b.list) };
       return moved && t?.oldList !== undefined
-        ? { kind: "status", line, card: nowSyncsCard(o.section, t.list, t.oldList) }
-        : { kind: "status", line };
+        ? {
+            kind: "status",
+            line,
+            ...active,
+            card: { text: nowSyncsCard(o.section, t.list, t.oldList).text },
+          }
+        : { kind: "status", line, ...active };
     }
     if (a.turnOn !== undefined) return { kind: "preparing" };
     if (a.preview !== undefined) {

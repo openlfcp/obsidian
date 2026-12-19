@@ -84,6 +84,8 @@ export interface StatusFacts {
   readonly online: boolean;
   /** C's profile is one this plugin interprets (A§3.5a); false: only the roster's name is known. */
   readonly profileKnown: boolean;
+  /** The Mac's name in the roster, worded when the profile is not known (A§3.5a). */
+  readonly roster?: string;
   readonly service?: ControlService;
   readonly status?: { readonly state?: string; readonly heartbeatAt?: string };
   readonly binding?: ControlBinding;
@@ -160,7 +162,11 @@ export function statusLine(f: StatusFacts): StatusLine {
   const line = (kind: StatusKind, text = "", state?: string): StatusLine =>
     state === undefined ? { kind, text } : { kind, text, state };
   if (!f.online) return line("offline", "You're offline — status may be out of date");
-  if (!f.profileKnown) return line("update-plugin", UPDATE_PLUGIN);
+  if (!f.profileKnown)
+    return line(
+      "update-plugin",
+      `Reminders bridge · ${f.roster ?? "your Mac"} — update Shared Tasks`,
+    );
   const heard = Date.parse(f.status?.heartbeatAt ?? "");
   if (!Number.isNaN(heard) && f.now - heard > HEARD_MS) {
     const at = (f.clock ?? hhmm)(heard);
@@ -200,6 +206,9 @@ export function statusLine(f: StatusFacts): StatusLine {
 }
 
 export interface PreviewView {
+  /** The preview shown, which [Turn on] approves (A§6.1). */
+  readonly previewId: string;
+  readonly planHash: string;
   readonly title: string;
   /** "12 tasks will be added to the list “LFCP · Work”." */
   readonly added: string;
@@ -250,6 +259,8 @@ export function previewView(o: {
           ? uncertified(o.service).preview
           : undefined;
   return {
+    previewId: p.id,
+    planHash: p.planHash,
     title: `Show “${o.section}” in Reminders?`,
     added: `${plural(included, "task")} will be added to ${into} “${p.list}”.`,
     ...(reasons.length === 0 ? {} : { notAdded: `Not added: ${reasons.join(" · ")}.` }),
@@ -277,10 +288,13 @@ export function changedText(delta: number): string {
   return `The tasks changed since you looked: ${sign}${plural(Math.abs(delta), "task")}.`;
 }
 
+/** U П2: the details' line while a section syncs to a list other than its base name. */
+export const activeListLine = (list: string) => `Active list: ${list}`;
+
 /** U П2: the card shown once after a section moved to a new list, and the details' line. */
 export function nowSyncsCard(section: string, list: string, oldList: string) {
   return {
     text: `“${section}” now syncs to “${list}”. The old list “${oldList}” no longer updates. When you don't need it, delete it in Reminders (open Reminders → right-click “${oldList}” → Delete). Until then its alarms still fire.`,
-    activeList: `Active list: ${list}`,
+    activeList: activeListLine(list),
   };
 }

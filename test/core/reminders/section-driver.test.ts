@@ -77,6 +77,8 @@ function setup(o: { paired?: boolean; ops?: readonly string[] } = {}) {
   };
 }
 
+const P1 = { previewId: "p1", planHash: "h1" };
+
 const PREVIEW: ControlPreview = {
   id: "p1",
   planHash: "h1",
@@ -113,7 +115,7 @@ it("asks a preview, shows it with its labels and reasons, and turns on with its 
   );
   expect(shown.view.turnOn).toBe(true);
 
-  expect(await w.driver.turnOn(C, X, "Work")).toBe(true);
+  expect(await w.driver.turnOn(C, X, "Work", shown.view)).toEqual({ kind: "sent" });
   const [turnRid, turnOn] = w.first("turn-on");
   expect(turnOn).toMatchObject({ binding: REF, args: { previewId: "p1", planHash: "h1" } });
   expect(await w.view()).toEqual({ kind: "preparing" });
@@ -147,7 +149,7 @@ it("surfaces a drifted Turn on as the new preview with what changed", async () =
   const [rid] = w.first("preview");
   w.show(PREVIEW);
   w.event(rid, "applied");
-  await w.driver.turnOn(C, X, "Work");
+  await w.driver.turnOn(C, X, "Work", P1);
   const [turnRid] = w.first("turn-on");
   // The host published a new preview, then rejected the turn-on (A§6.1).
   w.show({ ...PREVIEW, id: "p2", planHash: "h2", counts: { included: 15 } });
@@ -156,8 +158,8 @@ it("surfaces a drifted Turn on as the new preview with what changed", async () =
   if (v.kind !== "changed") throw new Error(JSON.stringify(v));
   expect(v.text).toBe("The tasks changed since you looked: +3 tasks.");
   expect(v.view.added).toBe("15 tasks will be added to the list “LFCP · Work”.");
-  // Turn on again approves the new preview.
-  await w.driver.turnOn(C, X, "Work");
+  // Turn on again approves the new preview, as shown.
+  await w.driver.turnOn(C, X, "Work", v.view);
   const args = w.requests("turn-on").map(([, r]) => r.args);
   expect(args).toEqual([
     { previewId: "p1", planHash: "h1" },
@@ -171,7 +173,7 @@ it("surfaces the other rejections as states", async () => {
   const [rid] = w.first("preview");
   w.show(PREVIEW);
   w.event(rid, "applied");
-  await w.driver.turnOn(C, X, "Work");
+  await w.driver.turnOn(C, X, "Work", P1);
   const [turnRid] = w.first("turn-on");
   // The gate lost certification after the preview (A§9.1).
   w.control.data.service = { ...w.control.data.service, cert: { state: "uncertified" } };
@@ -205,7 +207,7 @@ it("does not send an op the bridge does not run, nor Turn on an uncertified prev
   const [rid] = v.first("preview");
   v.show({ ...PREVIEW, turnOn: false });
   v.event(rid, "applied");
-  expect(await v.driver.turnOn(C, X, "Work")).toBe(false);
+  expect(await v.driver.turnOn(C, X, "Work", P1)).toEqual({ kind: "unavailable" });
   expect(v.requests("turn-on")).toEqual([]);
 });
 
@@ -259,7 +261,7 @@ it("shows the now-syncs card once after a Turn on to a new list", async () => {
   w.event(rid, "applied");
   const p = await w.view();
   expect(p.kind === "preview" && p.view.oldList).toContain("The old list “LFCP · Work” stays");
-  await w.driver.turnOn(C, X, "Work");
+  await w.driver.turnOn(C, X, "Work", P1);
   w.control.data.bindings[REF] = {
     state: "on",
     list: "LFCP · Work 2",
@@ -268,8 +270,61 @@ it("shows the now-syncs card once after a Turn on to a new list", async () => {
   const v = await w.view();
   if (v.kind !== "status") throw new Error(JSON.stringify(v));
   expect(v.card?.text).toContain("“Work” now syncs to “LFCP · Work 2”.");
-  expect(v.card?.activeList).toBe("Active list: LFCP · Work 2");
+  expect(v.activeList).toBe("Active list: LFCP · Work 2");
   await w.driver.dismissCard(C, X);
-  expect(await w.view()).toMatchObject({ kind: "status", line: { kind: "up-to-date" } });
-  expect("card" in (await w.view())).toBe(false);
+  const after = await w.view();
+  expect(after).toMatchObject({
+    kind: "status",
+    line: { kind: "up-to-date" },
+    activeList: "Active list: LFCP · Work 2",
+  });
+  expect("card" in after).toBe(false);
+});
+
+it("does not approve a preview C replaced after it was shown, and offers the new one", async () => {
+  const w = setup();
+  await w.driver.toggle(C, X);
+  const [rid] = w.first("preview");
+  w.show(PREVIEW);
+  w.event(rid, "applied");
+  w.show({ ...PREVIEW, id: "p2", planHash: "h2", filter: "all" });
+  const r = await w.driver.turnOn(C, X, "Work", P1);
+  if (r.kind !== "replaced") throw new Error(JSON.stringify(r));
+  expect(r.view).toMatchObject({ previewId: "p2", planHash: "h2", filterLabel: "All tasks" });
+  expect(w.requests("turn-on")).toEqual([]);
+});
+
+it("follows the new preview when the filter changes after a drift", async () => {
+  const w = setup();
+  await w.driver.toggle(C, X);
+  const [rid] = w.first("preview");
+  w.show(PREVIEW);
+  w.event(rid, "applied");
+  await w.driver.turnOn(C, X, "Work", P1);
+  const [turnRid] = w.first("turn-on");
+  w.show({ ...PREVIEW, id: "p2", planHash: "h2" });
+  w.event(turnRid, "rejected", "snapshot_changed");
+  expect((await w.view()).kind).toBe("changed");
+  await w.driver.choose(C, X, "mine");
+  expect(await w.view()).toEqual({ kind: "preparing" });
+  const [rid2 = "", second] = w.requests("preview")[1] ?? [];
+  expect(second?.args).toEqual({ filter: "mine" });
+  w.event(rid2, "rejected", "not_permitted");
+  expect(await w.view()).toMatchObject({ kind: "failed", retry: true });
+});
+
+it("shows only the roster-based update line for a C of a newer profile (A§3.5a)", async () => {
+  const w = setup();
+  await w.driver.toggle(C, X);
+  const [rid] = w.first("preview");
+  w.show(PREVIEW);
+  w.event(rid, "applied");
+  const o = { section: "Work", profileKnown: false, roster: "MacBook Air" };
+  expect(await w.driver.view(C, X, { ...o, online: true })).toEqual({
+    kind: "status",
+    line: { kind: "update-plugin", text: "Reminders bridge · MacBook Air — update Shared Tasks" },
+  });
+  expect(await w.driver.view(C, X, { ...o, online: false })).toMatchObject({
+    line: { kind: "offline" },
+  });
 });
