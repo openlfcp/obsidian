@@ -17,6 +17,7 @@ import { fromBase64url, type ResourceId, toBase64url, toHex } from "@openlfcp/co
 import {
   connectedSections,
   MAX_SECTIONS,
+  removedAndRevoked,
   type SectionPairings,
   type SectionStart,
   uuid7,
@@ -182,7 +183,7 @@ export class SectionDriver {
     );
     // A§6.3: after Remove the installation is revoked; its old `ready` and approval do not pair
     // again. A replacement pairing counts once C moves the binding on from `removed`.
-    if (state.bindings?.[ref]?.state === "removed") return false;
+    if (state.bindings?.[ref]?.state === "removed" || removedAndRevoked(state, ref)) return false;
     // Only the current (newest, rids are UUIDv7) pairing request's `ready` counts: an older
     // installation's `ready` never stands in for a replacement that is not ready yet (A§4.3, A§6.3).
     const mine = Object.entries(state.requests)

@@ -351,6 +351,34 @@ describe("Remove", () => {
   });
 });
 
+describe("after Remove and revocation, with the last binding still Off", () => {
+  it("the removed generation's old ready does not pair again: a fresh pairing is needed", async () => {
+    bind({ state: "off", generation: 4 });
+    await redraw();
+    await press("Remove from Reminders…");
+    await press("Remove", (modals.at(-1) as unknown as { contentEl: FakeElement }).contentEl);
+    answer("remove", { state: "applied" });
+    control.data.lifecycle = { op: "remove", bindings: [{ binding: REF, generation: 4 }] };
+    // An installation's old ready is the newest pair-section request of the section.
+    control.data.requests["ffffffff-0000-7000-8000-000000000000"] = {
+      op: "pair-section",
+      binding: REF,
+      args: {},
+    };
+    control.data.events["ffffffff-0000-7000-8000-000000000000"] = { state: "ready" };
+    control.data.approvals = {
+      P: { role: "section", resource: REF, principal: "P", revoked: true },
+    };
+    await redraw();
+    expect(text()).toContain("“Work” was removed from Reminders.");
+    await press("OK");
+    expect(SectionDriver.paired(control.data as never, REF)).toBe(false);
+    toggle().click();
+    await settle();
+    expect(requests("preview")).toHaveLength(0);
+  });
+});
+
 describe("capacity", () => {
   it("8 sections connected: the toggle does nothing and the line says what frees a place", async () => {
     for (let i = 0; i < 8; i++)
@@ -382,6 +410,38 @@ describe("capacity", () => {
     control.data.approvals = {};
     await redraw();
     expect(text()).not.toContain("sections are connected");
+  });
+
+  it("a revoked section C.lifecycle names, last published Off, does not take a place", async () => {
+    for (let i = 0; i < 7; i++)
+      control.data.bindings[toBase64url(new Uint8Array(32).fill(10 + i))] = {
+        ...BOUND,
+        state: "off",
+      };
+    const gone = toBase64url(new Uint8Array(32).fill(30));
+    control.data.bindings[gone] = { ...BOUND, state: "off", generation: 4 };
+    control.data.lifecycle = { op: "remove", bindings: [{ binding: gone, generation: 4 }] };
+    control.data.approvals = {
+      G: { role: "section", resource: gone, principal: "G", revoked: true },
+    };
+    await redraw();
+    expect(text()).not.toContain("sections are connected");
+  });
+
+  it("a section C.lifecycle names whose approval is not revoked yet still takes its place", async () => {
+    for (let i = 0; i < 7; i++)
+      control.data.bindings[toBase64url(new Uint8Array(32).fill(10 + i))] = {
+        ...BOUND,
+        state: "off",
+      };
+    const gone = toBase64url(new Uint8Array(32).fill(30));
+    control.data.bindings[gone] = { ...BOUND, state: "off", generation: 4 };
+    control.data.lifecycle = { op: "remove", bindings: [{ binding: gone, generation: 4 }] };
+    control.data.approvals = {
+      G: { role: "section", resource: gone, principal: "G", revoked: false },
+    };
+    await redraw();
+    expect(text()).toContain("8 of 8 sections are connected");
   });
 
   it("this section's own binding is not counted against it", async () => {
