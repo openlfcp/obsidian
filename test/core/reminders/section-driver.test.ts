@@ -355,3 +355,31 @@ it("surfaces a failed drift as a retryable failure, and the changed preview once
   w.show({ ...PREVIEW, id: "p2", planHash: "h2" });
   expect((await w.view()).kind).toBe("changed");
 });
+
+it("shows the now-syncs card for each move, keeping the Active list line after dismissal", async () => {
+  const w = setup();
+  const move = async (list: string, id: string) => {
+    await w.driver.choose(C, X, "default");
+    const [rid = ""] = w.requests("preview").at(-1) ?? [];
+    w.show({ ...PREVIEW, id, planHash: `h-${id}`, list });
+    w.event(rid, "applied");
+    expect(await w.driver.turnOn(C, X, "Work", { previewId: id, planHash: `h-${id}` })).toEqual({
+      kind: "sent",
+    });
+    w.control.data.bindings[REF] = {
+      state: "on",
+      list,
+      lastCompleteCheckAt: new Date(NOW).toISOString(),
+    };
+    const v = await w.view();
+    if (v.kind !== "status") throw new Error(JSON.stringify(v));
+    expect(v.card?.text).toContain(`“Work” now syncs to “${list}”.`);
+    await w.driver.dismissCard(C, X);
+    const after = await w.view();
+    expect(after).toMatchObject({ kind: "status", activeList: `Active list: ${list}` });
+    expect("card" in after).toBe(false);
+  };
+  await w.driver.toggle(C, X);
+  await move("LFCP · Work 2", "p2");
+  await move("LFCP · Work 3", "p3");
+});

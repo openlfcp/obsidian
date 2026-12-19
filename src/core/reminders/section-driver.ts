@@ -54,7 +54,8 @@ interface SectionAsked {
     readonly list: string;
     readonly oldList?: string;
   };
-  readonly cardSeen?: true;
+  /** The Turn on (its rid) whose "now syncs to" card was read: each move shows its own card. */
+  readonly cardSeen?: string;
 }
 
 export type SectionPanel =
@@ -208,9 +209,11 @@ export class SectionDriver {
     return { kind: "sent" };
   }
 
-  /** The "now syncs to" card was read (shown once). */
+  /** The "now syncs to" card of the latest Turn on was read (shown once per move). */
   async dismissCard(C: ResourceId, X: ResourceId): Promise<void> {
-    await this.#save(`${toHex(C)}:${toBase64url(X)}`, (a) => ({ ...a, cardSeen: true }));
+    await this.#save(`${toHex(C)}:${toBase64url(X)}`, (a) =>
+      a.turnOn === undefined ? a : { ...a, cardSeen: a.turnOn.rid },
+    );
   }
 
   /** The periodic step (and on every push of C): queued requests again, the preview once paired. */
@@ -351,7 +354,7 @@ export class SectionDriver {
       });
       const t = a.turnOn;
       const moved =
-        t?.oldList !== undefined && b.list === t.list && b.state === "on" && a.cardSeen !== true;
+        t?.oldList !== undefined && b.list === t.list && b.state === "on" && a.cardSeen !== t.rid;
       const active =
         b.list === undefined || b.list === baseListName(o.section)
           ? {}
