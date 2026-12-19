@@ -64,3 +64,81 @@ jobs:
       - run: pnpm test
       - name: Build leaves the tree clean
         run: test -z "$(git status --porcelain)"
+
+  # L2 (MVP 0.6): the plugin core against the real LFCP Bridge host on its fake
+  # Reminders account (test/e2e/bridge-turn-on.test.ts). The host is
+  # openlfcp/bridge's test host at the commit in bridge.lock, fetched and packed
+  # by scripts/bridge-test-host.mjs (with the bridge's own sdk-ts pin); the
+  # reference server is built at server.lock. Neither may be missing here
+  # (LFCP_REQUIRE_LIVE=1, LFCP_REQUIRE_BRIDGE=1): the test fails, never skips.
+  l2-bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: obsidian
+    env:
+      LFCP_REQUIRE_LIVE: "1"
+      LFCP_REQUIRE_BRIDGE: "1"
+      LFCP_SERVER_TARGET_DIR: ${{ github.workspace }}/server-target
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: obsidian
+      - id: pins
+        run: |
+          {
+            echo "server=$(jq -er .commit server.lock)"
+            echo "sdk_ts=$(jq -er .commit sdk-ts.lock)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: openlfcp/sdk-ts
+          ref: ${{ steps.pins.outputs.sdk_ts }}
+          path: sdk-ts
+          sparse-checkout: packages
+      - uses: actions/checkout@v7
+        with:
+          repository: openlfcp/server
+          ref: ${{ steps.pins.outputs.server }}
+          path: server
+      - id: sdk-rs
+        working-directory: server
+        run: echo "commit=$(jq -er .commit sdk-rs.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: openlfcp/sdk-rs
+          ref: ${{ steps.sdk-rs.outputs.commit }}
+          path: sdk-rs
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ env.LFCP_SERVER_TARGET_DIR }}
+          key: server-${{ runner.os }}-${{ hashFiles('server/Cargo.lock') }}
+          restore-keys: server-${{ runner.os }}-
+      - name: Build the reference server
+        working-directory: server
+        env:
+          CARGO_TARGET_DIR: ${{ env.LFCP_SERVER_TARGET_DIR }}
+        run: |
+          cargo build --locked
+          echo "LFCP_SERVER_BIN=$LFCP_SERVER_TARGET_DIR/debug/lfcp-server" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: obsidian/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: obsidian/pnpm-lock.yaml
+      - run: node scripts/sdk-ts-pack.mjs
+      - run: pnpm install --frozen-lockfile
+      # The bridge at bridge.lock and the sdk-ts at its sdk-ts.lock, from GitHub.
+      - name: Pack the bridge's test host
+        run: node scripts/bridge-test-host.mjs
+      - run: pnpm exec vitest run test/e2e/bridge-turn-on.test.ts
+      - name: The packs leave the tree clean
+        run: test -z "$(git status --porcelain)"
