@@ -302,6 +302,22 @@ it("names no old list to delete when the section had no list before (another may
   expect("card" in v).toBe(false);
 });
 
+it("says Couldn't connect when the preview went stale with no other one shown, and offers the replacement once shown", async () => {
+  for (const code of [undefined, "stale_generation"]) {
+    const w = setup();
+    await w.driver.toggle(C, X);
+    const [rid] = w.first("preview");
+    w.event(rid, "stale", code);
+    expect(await w.view()).toEqual({
+      kind: "failed",
+      message: "Couldn't connect “Work” to Reminders.",
+      retry: true,
+    });
+    w.show({ ...PREVIEW, id: "p2", planHash: "h2" });
+    expect(await w.view()).toMatchObject({ kind: "preview", view: { previewId: "p2" } });
+  }
+});
+
 it("does not approve a preview C replaced after it was shown, and offers the new one", async () => {
   const w = setup();
   await w.driver.toggle(C, X);

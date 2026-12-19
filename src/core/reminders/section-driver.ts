@@ -385,11 +385,11 @@ export class SectionDriver {
     }
     if (a.turnOn !== undefined) return { kind: "preparing" };
     if (a.preview !== undefined) {
-      const bad = failure(a.preview);
-      if (bad !== undefined && ev(a.preview)?.state !== "stale") return bad;
-      if (b?.preview !== undefined && (ev(a.preview)?.state === "applied" || bad !== undefined))
+      // A stale preview is answered by the one C shows instead; with none, it failed.
+      const done = ev(a.preview)?.state;
+      if (b?.preview !== undefined && (done === "applied" || done === "stale"))
         return { kind: "preview", view: preview(b.preview) };
-      return { kind: "preparing" };
+      return failure(a.preview) ?? { kind: "preparing" };
     }
     if (a.want === undefined) return { kind: "off" };
     const needs =
