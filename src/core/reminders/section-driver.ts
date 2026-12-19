@@ -180,12 +180,13 @@ export class SectionDriver {
     const approved = Object.values(state.approvals).some(
       (a) => a.role === "section" && a.resource === ref && !a.revoked,
     );
-    // A§6.3: after Remove the installation is revoked; its old `ready` does not pair again.
-    const revoked = state.bindings?.[ref]?.state === "removed" && !approved;
+    // A§6.3: after Remove the installation is revoked; its old `ready` and approval do not pair
+    // again. A replacement pairing counts once C moves the binding on from `removed`.
+    if (state.bindings?.[ref]?.state === "removed") return false;
     for (const [rid, r] of Object.entries(state.requests)) {
       if (r.op !== "pair-section" || r.binding !== ref) continue;
       const ev = state.events?.[rid]?.state;
-      if (ev === "ready" && !revoked) return true;
+      if (ev === "ready") return true;
       if (state.cancels[rid] === undefined && (ev === undefined || !FINAL.has(ev))) open = true;
     }
     return approved && !open;
