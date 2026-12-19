@@ -139,6 +139,6 @@ jobs:
       # The bridge at bridge.lock and the sdk-ts at its sdk-ts.lock, from GitHub.
       - name: Pack the bridge's test host
         run: node scripts/bridge-test-host.mjs
-      - run: pnpm exec vitest run test/e2e/bridge-turn-on.test.ts
+      - run: pnpm exec vitest run test/e2e/bridge-turn-on.test.ts test/core/identity/live-section-questions.test.ts
       - name: The packs leave the tree clean
         run: test -z "$(git status --porcelain)"
