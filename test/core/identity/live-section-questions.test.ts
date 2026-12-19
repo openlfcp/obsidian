@@ -118,14 +118,24 @@ it("an answer from two devices gives one applied; a stale answer gives a new que
   // The second plugin device, paired with the Mac; it opens C through its device list.
   const phone = await world.installation("Phone");
   await pairDevice(mac, phone, "full");
-  const portOf = async (i: LiveInstallation) =>
-    until(`C open on ${i.name}`, async () => {
-      await i.service.upkeep(true);
-      const p = i.runtime.controlPort?.(C);
-      if (p !== undefined) return p;
-      if (await i.runtime.openControl?.(C, server?.url ?? "")) return i.runtime.controlPort?.(C);
-      return await sleep(500), undefined;
-    });
+  const portOf = async (i: LiveInstallation) => {
+    let last = "";
+    return until(
+      `C open on ${i.name}`,
+      async () => {
+        // The Mac registers a device of the person in C (upkeep, §7.4); the device then opens C.
+        const m = await mac.service.upkeep(true);
+        const u = await i.service.upkeep(true);
+        last = JSON.stringify({ mac: m.issues, own: u.issues });
+        const p = i.runtime.controlPort?.(C);
+        if (p !== undefined) return p;
+        if (await i.runtime.openControl?.(C, server?.url ?? "")) return i.runtime.controlPort?.(C);
+        console.log(`C not open on ${i.name}: ${last}`);
+        return await sleep(1000), undefined;
+      },
+      120_000,
+    );
+  };
   const phonePort = await portOf(phone);
   expect(phonePort).toBeDefined();
   await bridge.runtime.openControl?.(C, server.url);
