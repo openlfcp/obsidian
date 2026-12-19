@@ -249,6 +249,21 @@ describe("the life of an answer", () => {
     expect((await view()).lines).toEqual([]);
   });
 
+  it("a seen outcome stays after C cleans up the event, the answer and the question", async () => {
+    await answer();
+    control.data.events[answerOf()] = { state: "applied" };
+    expect(await lines()).toEqual(["Done."]);
+    const aid = answerOf();
+    delete control.data.events[aid];
+    delete control.data.answers[aid];
+    delete control.data.questions.q1;
+    const after = await view();
+    expect(after.lines.map((l) => l.text)).toEqual(["Done."]);
+    expect(after.lines[0]?.final).toBe(true);
+    await questions.acknowledge(C, X, "q1");
+    expect((await view()).lines).toEqual([]);
+  });
+
   it("acknowledging more outcomes than the marker limit keeps every one dismissed", async () => {
     for (let i = 0; i < 60; i++) {
       const id = `p${i}`;

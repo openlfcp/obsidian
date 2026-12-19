@@ -55,6 +55,12 @@ interface Answered {
   /** C acknowledged it (or refused it: `refused` holds the code). */
   readonly sent?: true;
   readonly refused?: string;
+  /** The final outcome once seen, kept so C's cleanup of the event cannot turn it back to "sent". */
+  readonly settled?: {
+    readonly outcome: Outcome;
+    readonly text: string;
+    readonly failed?: true;
+  };
 }
 
 interface SectionAnswers {
@@ -340,6 +346,7 @@ type Outcome =
   | "failed";
 
 function outcomeOf(w: Answered, ev: ControlEvent | undefined): Outcome {
+  if (w.settled !== undefined) return w.settled.outcome;
   if (w.refused !== undefined) return "refused";
   if (w.sent !== true) return "queued";
   if (ev?.state === undefined) return "sent";
@@ -519,6 +526,11 @@ export class SectionQuestions {
       const out = outcomeOf(w, state.events?.[w.aid]);
       const ev = state.events?.[w.aid];
       const others = open.some(([id]) => id !== qid);
+      if (w.settled !== undefined) {
+        line(qid, w.settled.text, true, w.settled.failed === true);
+        continue;
+      }
+      const before = lines.length;
       switch (out) {
         case "refused":
           line(qid, "Couldn't send — update Shared Tasks", true, true);
@@ -558,6 +570,18 @@ export class SectionQuestions {
         default:
           line(qid, `Couldn't apply: ${ev?.detail ?? readable(ev?.code)}.`, true, true);
       }
+      const shown = lines.length > before ? lines[lines.length - 1] : undefined;
+      if (shown?.final === true && ev !== undefined)
+        await this.#save(key, (a) => {
+          const cur = a.answers?.[qid];
+          if (cur?.aid !== w.aid || cur.settled !== undefined) return a;
+          const settled = {
+            outcome: out,
+            text: shown.text,
+            ...(shown.failed === true ? { failed: true as const } : {}),
+          };
+          return { ...a, answers: { ...a.answers, [qid]: { ...cur, settled } } };
+        });
     }
 
     // What others did to questions this card showed: answered on the Mac or elsewhere, or gone.
