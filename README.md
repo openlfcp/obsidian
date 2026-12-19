@@ -304,21 +304,22 @@ syncing that section; 0.6.1 says "This section now uses a person's linked
 devices… Update the plugin". After they update it syncs again, with
 nothing lost on their side. Tell them before you add your first device.
 
-## Apple Reminders bridge (experimental)
+## Apple Reminders (LFCP Bridge app)
 
-The Apple Reminders bridge is a separate open-source app for a Mac
-([openlfcp/bridge](https://github.com/openlfcp/bridge)). It syncs one
-shared section with one list in Apple Reminders, so its tasks show up on
-your iPhone. It joins as a **service device** of yours: you approve it with
-"Add my other device…" and give it access to the sections you choose.
+The LFCP Bridge app, a menu bar app for a Mac
+([openlfcp/bridge](https://github.com/openlfcp/bridge)), syncs a shared
+section with a list in Apple Reminders, so its tasks show up on your
+iPhone. Install it, then **Settings → Shared Tasks → Connect Apple
+Reminders**; there is no Terminal step. Each shared section then has
+**Show in Reminders** in its panel, with a preview, **Turn on**, a status
+line and questions when the bridge needs you.
 
-It is a **tech preview**: you install and run it from the Terminal, and it
-is not part of this plugin. How to set it up and check it: the bridge's
-README and its
-[verification run](https://github.com/openlfcp/bridge/blob/main/docs/devel/testing/verification-run.md).
+Details: [Apple Reminders](docs/guides/reminders.md). **Export
+diagnostics** includes the bridge's codes and counts, never its names or
+your tasks.
 
-To remove it: **"Your devices…" → Disconnect…** on the bridge. It stops
-syncing for good; the reminders it made stay in Apple Reminders as yours.
+To remove it: **Disconnect…** in "Your devices…". The reminders it made
+stay in Apple Reminders as yours.
 
 ## Limitations
 

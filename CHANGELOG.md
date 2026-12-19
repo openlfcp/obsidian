@@ -10,8 +10,29 @@ since 0.4.0.
 
 ## [Unreleased]
 
+## [0.8.0] — Candidate (not released)
+
+Release candidate for the LFCP Bridge app. Notes:
+[docs/releases/0.8.0.md](docs/releases/0.8.0.md).
+
 ### Added
 
+- **Apple Reminders through the LFCP Bridge app.** Settings → Shared Tasks →
+  **Connect Apple Reminders** pairs the bridge app on your Mac with this
+  vault; no Terminal. A shared section has **Show in Reminders** in its
+  panel: a preview of what will be added, **Turn on**, a status line
+  (Up to date, Syncing, Needs your answer, Paused, offline…), **Turn off**
+  and **Remove from Reminders…**. Up to 8 sections can be connected.
+- **Questions from the bridge** appear as cards in the section panel
+  (answer, Decide later), with the answer's states: sent, received,
+  applied, failed, stale.
+- **Diagnostics include the bridge.** "Export diagnostics" adds a
+  "Reminders bridge" part: the bridge's macOS and protocol versions,
+  certification and state, minutes since its last heartbeat, and counts of
+  its sections by state, of changes waiting, refused or unconfirmed, and of
+  requests by state. Only codes and counts from the control resource: no
+  Mac name, list name, section title or task text, and not the bridge's
+  own log.
 - Tasks written in the Tasks plugin's Dataview format sync their fields:
   `[due:: 2026-11-13]`, `[scheduled:: …]`, `[completion:: …]` and
   `[priority:: high]` mean what `📅`, `⏳`, `✅` and `⏫` mean. A task with
