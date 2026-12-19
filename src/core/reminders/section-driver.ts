@@ -202,13 +202,18 @@ export class SectionDriver {
     const state = port?.state() as State | undefined;
     const p = state?.bindings?.[ref]?.preview;
     if (port === undefined || p === undefined) return { kind: "unavailable" };
-    const last = (await this.#asked(key)).lastList;
+    const asked = await this.#asked(key);
+    // Another "Which tasks" was asked and C has not answered it: C's preview is of the old one.
+    const done =
+      asked.preview === undefined ? "applied" : state?.events?.[asked.preview.rid]?.state;
+    if (done !== "applied" && done !== "stale") return { kind: "unavailable" };
+    const last = asked.lastList;
     const view = previewView({ section, preview: p, ...this.#facts(state, last) });
     if (p.id !== shown.previewId || p.planHash !== shown.planHash)
       return { kind: "replaced", view };
     if (!view.turnOn) return { kind: "unavailable" };
     const now = this.#d.now();
-    const asked = await this.#save(key, (a) => ({
+    const saved = await this.#save(key, (a) => ({
       ...a,
       turnOn: {
         rid: uuid7(now),
@@ -219,7 +224,7 @@ export class SectionDriver {
         ...(last === undefined || last === p.list ? {} : { oldList: last }),
       },
     }));
-    await this.#send(port, key, ref, "turn-on", asked.turnOn);
+    await this.#send(port, key, ref, "turn-on", saved.turnOn);
     return { kind: "sent" };
   }
 
