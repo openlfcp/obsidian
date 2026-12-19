@@ -12,7 +12,8 @@
       "!scripts/boundary-fixtures",
       "!scripts/style-fixtures",
       "!test/fixtures",
-      "!test/native"
+      "!test/native",
+      "!.task"
     ]
   },
   "formatter": {
