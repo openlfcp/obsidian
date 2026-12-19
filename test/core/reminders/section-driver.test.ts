@@ -132,6 +132,8 @@ it("asks a preview, shows it with its labels and reasons, and turns on with its 
   expect(await w.view()).toEqual({
     kind: "status",
     line: { kind: "up-to-date", text: "Up to date · checked 3 min ago" },
+    // This bridge does not run turn-off (A§3.5a): the toggle does not act.
+    controls: { toggle: "locked" },
   });
 });
 
@@ -360,6 +362,7 @@ it("shows only the roster-based update line for a C of a newer profile (A§3.5a)
   expect(await w.driver.view(C, X, { ...o, online: true })).toEqual({
     kind: "status",
     line: { kind: "update-plugin", text: "Reminders bridge · MacBook Air — update Shared Tasks" },
+    controls: { toggle: "locked" },
   });
   expect(await w.driver.view(C, X, { ...o, online: false })).toMatchObject({
     line: { kind: "offline" },

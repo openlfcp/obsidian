@@ -1525,6 +1525,7 @@ export default class OpenLfcpPlugin extends Plugin {
       const mac = p.name === undefined ? undefined : rosterMac(p.name);
       return mac === undefined ? { known: false } : { known: false, roster: mac };
     },
+    exportDiagnostics: () => this.#openDiagnostics(),
     // A§3.5a [Update…]: Obsidian updates plugins from Settings → Community plugins.
     updatePlugin: () => {
       // Obsidian's settings modal is not in its typed API.

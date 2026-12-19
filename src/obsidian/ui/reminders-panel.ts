@@ -6,13 +6,14 @@
 //
 // - The toggle is a native switch button (aria-checked, "mixed" while it is
 //   preparing); it acts only where U П2 lets it: off, or after a failure
-//   (Turn off is E-025b).
+//   (a bound section's toggle asks to turn it off, or turns it on again).
 // - [Turn on] that does not apply now (macOS not certified, an older bridge,
 //   A§6.1, A§3.5a) is shown, focusable and disabled (aria-disabled), with the
 //   reason next to it; a click does nothing.
 
 import { type App, Modal } from "obsidian";
 import type { SectionPanel, TurnOnResult } from "../../core/reminders/section-driver";
+import type { Notice, NoticeAction } from "../../core/reminders/section-lifecycle";
 import type { FilterMode, PreviewView } from "../../core/reminders/section-status";
 
 export const SHOW_IN_REMINDERS = "Show in Reminders";
@@ -29,9 +30,28 @@ export type RemindersRow =
   | { readonly kind: "unconnected" }
   | { readonly kind: "panel"; readonly panel: SectionPanel };
 
+/** U П4 "needs attention" and E19: where "Contact support" goes. */
+export const SUPPORT_URL = "https://github.com/openlfcp/obsidian/issues";
+
+const NOTICE_LABELS: Readonly<Record<Exclude<NoticeAction, "contact-support">, string>> = {
+  "try-again": "Try again",
+  "export-diagnostics": "Export diagnostics",
+  "remove-anyway": "Remove anyway",
+  keep: "Cancel",
+  dismiss: "OK",
+};
+
 export interface RemindersRowHandlers {
   /** The toggle turned on, or [Try again]. */
   readonly toggle: () => void;
+  /** The toggle of a section that is on: asks to turn it off. */
+  readonly turnOff: () => void;
+  /** The toggle of a section that is off. */
+  readonly turnOnAgain: () => void;
+  /** "Remove from Reminders…". */
+  readonly remove: () => void;
+  /** A button of a notice. */
+  readonly notice: (action: NoticeAction) => void;
   /** [OK] on the "now syncs to" card. */
   readonly dismissCard: () => void;
   /** [Update…] next to "update Shared Tasks" (A§3.5a): the plugin's own update flow. */
@@ -50,6 +70,22 @@ function button(parent: HTMLElement, text: string, key: string, run: () => void)
   return b;
 }
 
+/** A notice under the row (U П2, П3): its words, then its buttons. */
+function renderNotice(el: HTMLElement, n: Notice, run: (a: NoticeAction) => void): void {
+  const box = el.createDiv({ cls: "openlfcp-reminders-card", attr: { role: "status" } });
+  box.createEl("p", { text: n.text });
+  if (n.more !== undefined) box.createEl("p", { text: n.more });
+  for (const action of n.actions) {
+    if (action === "contact-support")
+      box.createEl("a", {
+        text: "Contact support",
+        href: SUPPORT_URL,
+        attr: { target: "_blank", rel: "noopener", [ROW_KEY]: "reminders:support" },
+      });
+    else button(box, NOTICE_LABELS[action], `reminders:notice-${action}`, () => run(action));
+  }
+}
+
 /** The row: `[ ] Show in Reminders · <status>`, the card, Active list, or why it failed. */
 export function renderRemindersRow(
   el: HTMLElement,
@@ -59,13 +95,20 @@ export function renderRemindersRow(
   el.empty();
   const panel = row.kind === "panel" ? row.panel : undefined;
   const line = el.createDiv({ cls: "openlfcp-reminders-line" });
+  const controls = panel?.kind === "status" ? panel.controls : undefined;
+  const full = panel?.kind === "off" ? panel.full : undefined;
   const checked =
     panel === undefined || panel.kind === "off" || panel.kind === "failed"
       ? "false"
       : panel.kind === "status"
-        ? "true"
+        ? controls?.toggle === "off"
+          ? "false"
+          : "true"
         : "mixed";
-  const acts = panel?.kind === "off" || panel?.kind === "failed";
+  const acts =
+    (panel?.kind === "off" && full === undefined) ||
+    panel?.kind === "failed" ||
+    (controls !== undefined && controls.toggle !== "locked");
   if (h.statusOnly !== true) {
     const toggle = line.createEl("button", {
       text: SHOW_IN_REMINDERS,
@@ -75,7 +118,10 @@ export function renderRemindersRow(
     toggle.setAttribute(ROW_KEY, "reminders:toggle");
     if (!acts) toggle.setAttribute("aria-disabled", "true");
     toggle.addEventListener("click", () => {
-      if (acts) h.toggle();
+      if (!acts) return;
+      if (controls?.toggle === "on") h.turnOff();
+      else if (controls?.toggle === "off") h.turnOnAgain();
+      else h.toggle();
     });
   }
   const detail = (text: string) =>
@@ -92,11 +138,19 @@ export function renderRemindersRow(
     if (p.line.kind === "update-plugin") button(el, UPDATE, "reminders:update", h.updatePlugin);
     if (p.activeList !== undefined)
       el.createDiv({ text: p.activeList, cls: "setting-item-description" });
+    if (controls?.note !== undefined)
+      el.createDiv({ text: controls.note, cls: "setting-item-description" });
+    if (controls?.notice !== undefined) renderNotice(el, controls.notice, h.notice);
+    if (controls?.remove === true && h.statusOnly !== true)
+      button(el, "Remove from Reminders…", "reminders:remove", h.remove);
     if (p.card !== undefined) {
       const card = el.createDiv({ cls: "openlfcp-reminders-card", attr: { role: "status" } });
       card.createEl("p", { text: p.card.text });
       button(card, "OK", "reminders:card-ok", h.dismissCard);
     }
+  } else if (p.kind === "off") {
+    if (p.full !== undefined) el.createDiv({ text: p.full, cls: "setting-item-description" });
+    if (p.notice !== undefined) renderNotice(el, p.notice, h.notice);
   } else if (p.kind === "failed") {
     const f = el.createDiv({ cls: "openlfcp-reminders-failed", attr: { role: "status" } });
     f.createEl("p", { text: p.message });
@@ -292,5 +346,39 @@ export class RemindersPreviewModal extends Modal {
     this.#showing = false;
     this.contentEl.empty();
     if (!this.#sent) void this.port.cancel();
+  }
+}
+
+/** A yes/no dialog for Turn off and Remove (U П2): [Cancel] and the confirming button. */
+export class ConfirmModal extends Modal {
+  constructor(
+    app: App,
+    private readonly words: {
+      readonly title: string;
+      readonly body: string;
+      readonly confirm: string;
+    },
+    private readonly run: () => void,
+  ) {
+    super(app);
+  }
+
+  override onOpen(): void {
+    this.modalEl.setAttribute("role", "dialog");
+    this.setTitle(this.words.title);
+    const el = this.contentEl;
+    el.empty();
+    el.createEl("p", { text: this.words.body });
+    const buttons = el.createDiv({ cls: "modal-button-container" });
+    button(buttons, "Cancel", "confirm:cancel", () => this.close());
+    const yes = button(buttons, this.words.confirm, "confirm:yes", () => {
+      this.close();
+      this.run();
+    });
+    yes.addClass("mod-cta");
+  }
+
+  override onClose(): void {
+    this.contentEl.empty();
   }
 }

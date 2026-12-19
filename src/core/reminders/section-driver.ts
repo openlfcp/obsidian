@@ -14,8 +14,28 @@
 
 import type { ServiceControlPort, ServiceControlStateView } from "@openlfcp/client";
 import { fromBase64url, type ResourceId, toBase64url, toHex } from "@openlfcp/core";
-import type { SectionPairings, SectionStart } from "../identity/section-pairing";
-import { uuid7 } from "../identity/section-pairing";
+import {
+  connectedSections,
+  MAX_SECTIONS,
+  type SectionPairings,
+  type SectionStart,
+  uuid7,
+} from "../identity/section-pairing";
+import {
+  capacityLine,
+  finishingRemovalNotice,
+  markerRetired,
+  type Notice,
+  needsAttentionNotice,
+  offNote,
+  partlySyncedNotice,
+  removedNotice,
+  removeFailedNotice,
+  removingNotice,
+  type SectionControls,
+  unresolvedCount,
+  unresolvedNotice,
+} from "./section-lifecycle";
 import {
   activeListLine,
   baseListName,
@@ -29,6 +49,7 @@ import {
   type StatusLine,
   statusLine,
   uncertified,
+  unsaved,
   updateBridge,
 } from "./section-status";
 
@@ -44,7 +65,17 @@ interface Asked {
   readonly refused?: string;
 }
 
+/** The ops of A§6.3 and A§7.2 a person asks of a bound section. */
+type LifeOp = "turn-off" | "resume-binding" | "remove" | "retry-helper";
+
 interface SectionAsked {
+  /** The latest Turn off, Turn on again, Remove or Try again; the section's list when it was asked. */
+  readonly life?: Asked & {
+    readonly op: LifeOp;
+    readonly list?: string;
+    /** The binding's generation when it was asked: the bridge rejects a request without it. */
+    readonly generation?: number;
+  };
   /** The person toggled the section on with this filter; a preview is asked once it is paired. */
   readonly want?: FilterMode;
   readonly preview?: Asked;
@@ -61,7 +92,13 @@ interface SectionAsked {
 }
 
 export type SectionPanel =
-  | { readonly kind: "off" }
+  | {
+      readonly kind: "off";
+      /** U П2: no place for another section; the line says so and the toggle does not act. */
+      readonly full?: string;
+      /** A Remove that ended: what became of the list. */
+      readonly notice?: Notice;
+    }
   /** U П2 "Preparing…": pairing, or the preview asked and not shown yet. */
   | { readonly kind: "preparing" }
   | { readonly kind: "preview"; readonly view: PreviewView }
@@ -70,6 +107,8 @@ export type SectionPanel =
   | {
       readonly kind: "status";
       readonly line: StatusLine;
+      /** What the toggle, the notice and "Remove from Reminders…" do (E-025b). */
+      readonly controls: SectionControls;
       /** U П2 "Active list: …" in the details, while the binding's list is not the base name. */
       readonly activeList?: string;
       /** The "now syncs to" card, shown once. */
@@ -100,7 +139,9 @@ type State = ServiceControlStateView & {
   readonly service?: ControlService;
   readonly status?: { readonly state?: string; readonly heartbeatAt?: string };
   readonly bindings?: Readonly<Record<string, ControlBinding>>;
-  readonly events?: Readonly<Record<string, { readonly state?: string; readonly code?: string }>>;
+  readonly events?: Readonly<
+    Record<string, { readonly state?: string; readonly code?: string; readonly detail?: string }>
+  >;
 };
 
 const iso = (ms: number) => `${new Date(ms).toISOString().slice(0, 19)}Z`;
@@ -182,7 +223,7 @@ export class SectionDriver {
     const state = (await this.#d.control(C))?.state() as State | undefined;
     const b = state?.bindings?.[ref];
     const on = b?.state !== undefined && b.state !== "preview" ? b.list : undefined;
-    await this.#save(`${toHex(C)}:${ref}`, ({ preview: _, turnOn: _t, ...a }) => {
+    await this.#save(`${toHex(C)}:${ref}`, ({ preview: _, turnOn: _t, life: _l, ...a }) => {
       const lastList = on ?? a.lastList;
       return { ...a, want: filter, ...(lastList === undefined ? {} : { lastList }) };
     });
@@ -224,7 +265,7 @@ export class SectionDriver {
         ...(last === undefined || last === p.list ? {} : { oldList: last }),
       },
     }));
-    await this.#send(port, key, ref, "turn-on", saved.turnOn);
+    await this.#send(port, key, ref, "turnOn", saved.turnOn);
     return { kind: "sent" };
   }
 
@@ -235,8 +276,71 @@ export class SectionDriver {
   async cancel(C: ResourceId, X: ResourceId): Promise<void> {
     await this.#save(
       `${toHex(C)}:${toBase64url(X)}`,
-      ({ want: _, preview: _p, turnOn: _t, ...a }) => a,
+      ({ want: _, preview: _p, turnOn: _t, life: _l, ...a }) => a,
     );
+  }
+
+  /** [Turn off] confirmed (U П2): the section pauses; its list, marker and installation stay. */
+  turnOff(C: ResourceId, X: ResourceId): Promise<boolean> {
+    return this.#life(C, X, "turn-off");
+  }
+
+  /** Turn on again after Off (A§6.3): the same list, no preview, no pairing. */
+  turnOnAgain(C: ResourceId, X: ResourceId): Promise<boolean> {
+    return this.#life(C, X, "resume-binding");
+  }
+
+  /** [Try again] on a partly synced section (A§7.2). */
+  tryAgain(C: ResourceId, X: ResourceId): Promise<boolean> {
+    return this.#life(C, X, "retry-helper");
+  }
+
+  /** [Remove] (U П2); `ack` is [Remove anyway] after the bridge found unresolved work (A§6.3). */
+  remove(C: ResourceId, X: ResourceId, ack = false): Promise<boolean> {
+    return this.#life(C, X, "remove", ack ? { ack: true } : {});
+  }
+
+  /** The notice about a Remove was read, or [Keep] on its confirmation: nothing more is asked. */
+  async dismissNotice(C: ResourceId, X: ResourceId): Promise<void> {
+    await this.#save(`${toHex(C)}:${toBase64url(X)}`, ({ life: _, ...a }) => a);
+  }
+
+  /** The request of a person's action on a bound section, journaled and sent (false: not sent). */
+  async #life(
+    C: ResourceId,
+    X: ResourceId,
+    op: LifeOp,
+    args: Readonly<Record<string, unknown>> = {},
+  ): Promise<boolean> {
+    const ref = toBase64url(X);
+    const key = `${toHex(C)}:${ref}`;
+    const port = await this.#d.control(C);
+    const state = port?.state() as State | undefined;
+    // A§3.5a: an op the bridge does not run is not sent.
+    if (port === undefined || !this.#runs(state, op)) return false;
+    const list = state?.bindings?.[ref]?.list;
+    const generation = state?.bindings?.[ref]?.generation;
+    const now = this.#d.now();
+    const saved = await this.#save(key, (a) => {
+      // A Remove ends what was asked of the section; the list it synced to is the old one next time.
+      const { want: _w, preview: _p, turnOn: _t, ...rest } = a;
+      const base = op === "remove" ? rest : a;
+      const lastList = op === "remove" && list !== undefined && list !== "" ? list : a.lastList;
+      return {
+        ...base,
+        ...(lastList === undefined ? {} : { lastList }),
+        life: {
+          rid: uuid7(now),
+          op,
+          args,
+          at: iso(now),
+          ...(list === undefined || list === "" ? {} : { list }),
+          ...(generation === undefined ? {} : { generation }),
+        },
+      };
+    });
+    await this.#send(port, key, ref, "life", saved.life);
+    return true;
   }
 
   /** The "now syncs to" card of the latest Turn on was read (shown once per move). */
@@ -261,7 +365,8 @@ export class SectionDriver {
       const open =
         (a.want !== undefined && a.preview === undefined) ||
         (a.preview !== undefined && a.preview.sent !== true) ||
-        (a.turnOn !== undefined && a.turnOn.sent !== true);
+        (a.turnOn !== undefined && a.turnOn.sent !== true) ||
+        (a.life !== undefined && a.life.sent !== true);
       if (open) out.push(fromBase64url(key.slice(prefix.length)) as ResourceId);
     }
     return out;
@@ -285,7 +390,8 @@ export class SectionDriver {
       }));
     }
     await this.#send(port, key, ref, "preview", a.preview);
-    await this.#send(port, key, ref, "turn-on", a.turnOn);
+    await this.#send(port, key, ref, "turnOn", a.turnOn);
+    await this.#send(port, key, ref, "life", a.life);
   }
 
   /** A§3.5a: an op the bridge says it does not run is not sent (no `service` yet: sent). */
@@ -306,24 +412,31 @@ export class SectionDriver {
     port: ServiceControlPort,
     key: string,
     ref: string,
-    op: string,
-    a?: Asked,
+    field: "preview" | "turnOn" | "life",
+    a?: Asked & { readonly op?: string; readonly generation?: number },
   ): Promise<void> {
     if (a === undefined || a.sent === true) return;
+    const op = field === "preview" ? "preview" : field === "turnOn" ? "turn-on" : (a.op ?? "");
     const r = await port
       .commit(
         [
           {
             intent: "request.create",
             rid: a.rid,
-            request: { op, binding: ref, args: a.args, client: this.#d.client, at: a.at },
+            request: {
+              op,
+              binding: ref,
+              ...(a.generation === undefined ? {} : { generation: a.generation }),
+              args: a.args,
+              client: this.#d.client,
+              at: a.at,
+            },
           },
         ],
         `${a.rid}:request`,
       )
       .catch(() => null);
     if (r === null || r.kind === "queued") return;
-    const field = op === "preview" ? "preview" : "turnOn";
     await this.#save(key, (x) => {
       const cur = x[field];
       if (cur?.rid !== a.rid) return x;
@@ -332,6 +445,38 @@ export class SectionDriver {
         [field]: { ...cur, sent: true, ...(r.kind === "rejected" ? { refused: r.code } : {}) },
       };
     });
+  }
+
+  /** What the toggle, the notice and "Remove from Reminders…" do for a bound section (U П2). */
+  #controls(
+    section: string,
+    b: ControlBinding,
+    state: State | undefined,
+    notice: Notice | undefined,
+  ): SectionControls {
+    const closing = b.lifecycle?.op === "remove" || (notice?.actions.length ?? 1) === 0;
+    const withNotice = (n?: Notice) => {
+      const shown = notice ?? n;
+      return shown === undefined ? {} : { notice: shown };
+    };
+    if (closing) return { toggle: "locked", ...withNotice() };
+    const can = (op: string) => this.#runs(state, op);
+    const remove = can("remove")
+      ? ({ remove: true, ...(b.list ? { list: b.list } : {}) } as const)
+      : {};
+    if (b.state === "off")
+      return {
+        toggle: can("resume-binding") ? "off" : "locked",
+        note: offNote(b.list),
+        ...withNotice(),
+        ...remove,
+      };
+    if (b.state === "needs-attention")
+      return { toggle: "locked", ...withNotice(needsAttentionNotice(section)), ...remove };
+    const toggle = can("turn-off") ? "on" : "locked";
+    if (b.state === "partly-synced" || (b.state === "on" && unsaved(b) > 0))
+      return { toggle, ...withNotice(partlySyncedNotice(section, unsaved(b))) };
+    return b.state === "on" ? { toggle, ...withNotice() } : { toggle: "locked", ...withNotice() };
   }
 
   /** What the section panel shows (U П2, П4). */
@@ -350,7 +495,11 @@ export class SectionDriver {
     if (o.profileKnown === false) {
       const facts = { now: this.#d.now(), online: o.online, profileKnown: false } as const;
       const roster = o.roster === undefined ? {} : { roster: o.roster };
-      return { kind: "status", line: statusLine({ ...facts, ...roster }) };
+      return {
+        kind: "status",
+        line: statusLine({ ...facts, ...roster }),
+        controls: { toggle: "locked" },
+      };
     }
     const ref = toBase64url(X);
     const c = toHex(C);
@@ -377,6 +526,34 @@ export class SectionDriver {
     const preview = (p: NonNullable<ControlBinding["preview"]>) =>
       previewView({ section: o.section, preview: p, ...this.#facts(state, a.lastList) });
 
+    // A Remove asked from here: its outcome, or what it waits for (U П2).
+    const L = a.life;
+    const le = ev(L);
+    let notice: Notice | undefined;
+    if (L?.op === "remove") {
+      if (le?.state === "applied")
+        return {
+          kind: "off",
+          notice: removedNotice(o.section, L.list, markerRetired(le.detail)),
+        };
+      if (le?.state === "rejected" && le.code === "unresolved_work")
+        notice = unresolvedNotice(o.section, unresolvedCount(le.detail));
+      else if (L.refused !== undefined || (le?.state !== undefined && FINAL_BAD.has(le.state)))
+        notice = removeFailedNotice(o.section);
+      else
+        notice =
+          b?.lifecycle?.phase === "lifecycle"
+            ? finishingRemovalNotice(o.section)
+            : removingNotice(o.section);
+      const open = b === undefined || b.state === "removed" || b.state === "preview";
+      if (open && notice.actions.length === 0)
+        return {
+          kind: "status",
+          line: { kind: "finishing", text: "Finishing…" },
+          controls: { toggle: "locked", notice },
+        };
+    }
+
     if (a.turnOn !== undefined) {
       const e = ev(a.turnOn);
       if (
@@ -395,7 +572,7 @@ export class SectionDriver {
           : failure(a.turnOn);
       if (bad !== undefined) return bad;
     }
-    if (b?.state !== undefined && b.state !== "preview") {
+    if (b?.state !== undefined && b.state !== "preview" && b.state !== "removed") {
       const line = statusLine({
         now: this.#d.now(),
         online: o.online,
@@ -411,14 +588,16 @@ export class SectionDriver {
         b.list === undefined || b.list === baseListName(o.section)
           ? {}
           : { activeList: activeListLine(b.list) };
+      const controls = this.#controls(o.section, b, state, notice);
       return moved && t?.oldList !== undefined
         ? {
             kind: "status",
             line,
+            controls,
             ...active,
             card: { text: nowSyncsCard(o.section, t.list, t.oldList).text },
           }
-        : { kind: "status", line, ...active };
+        : { kind: "status", line, controls, ...active };
     }
     if (a.turnOn !== undefined) return { kind: "preparing" };
     if (a.preview !== undefined) {
@@ -428,7 +607,18 @@ export class SectionDriver {
         return { kind: "preview", view: preview(b.preview) };
       return failure(a.preview) ?? { kind: "preparing" };
     }
-    if (a.want === undefined) return { kind: "off" };
+    if (a.want === undefined) {
+      // A§5.2: off sections count too; only Remove frees a place.
+      const others = state === undefined ? new Set<string>() : connectedSections(state);
+      others.delete(ref);
+      return others.size >= MAX_SECTIONS
+        ? {
+            kind: "off",
+            full: capacityLine(MAX_SECTIONS, MAX_SECTIONS),
+            ...(notice ? { notice } : {}),
+          }
+        : { kind: "off", ...(notice ? { notice } : {}) };
+    }
     const needs =
       state !== undefined && SectionDriver.paired(state, ref) ? "preview" : "pair-section";
     if (state !== undefined && !this.#runs(state, needs))

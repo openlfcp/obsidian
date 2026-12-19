@@ -133,7 +133,7 @@ describe("statusLine", () => {
       [ok({ profileKnown: false, status: old }), "update-plugin"],
       [ok({ status: { ...old, state: "stopped" }, service: noOps }), "last-heard"],
       [ok({ status: { state: "stopped" }, service: noOps }), "stopped"],
-      [ok({ status: { state: "paused" }, service: noOps }), "later"],
+      [ok({ status: { state: "paused" }, service: noOps }), "paused"],
       [ok({ service: noOps, binding: { ...ok().binding, state: "frozen" } }), "uncertified"],
       [
         ok({ service: { ...noOps, cert: { state: "certified" } }, binding: { state: "x" } }),
@@ -148,8 +148,8 @@ describe("statusLine", () => {
       ],
       [ok({ status: { state: "reconnecting" }, binding: { state: "turning-on" } }), "finishing"],
       [ok({ status: { state: "reconnecting" } }), "reconnecting"],
-      [ok({ binding: { state: "needs-answer" } }), "later"],
-      [ok({ binding: { ...ok().binding, refused: 1, pending: { toApple: 3 } } }), "later"],
+      [ok({ binding: { state: "needs-answer" } }), "needs-answer"],
+      [ok({ binding: { ...ok().binding, refused: 1, pending: { toApple: 3 } } }), "partly-synced"],
       [ok({ binding: { ...ok().binding, pending: { toApple: 200, toLfcp: 50 } } }), "syncing"],
       [ok(), "up-to-date"],
     ];
