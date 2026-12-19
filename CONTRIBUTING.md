@@ -91,6 +91,32 @@ version changed) and `pnpm-lock.yaml` together. Once the SDK is published,
 remove `sdk-ts.lock` and the overrides and take the exact npm versions again,
 in their own commit.
 
+### The bridge pin
+
+The L2 test `test/e2e/bridge-turn-on.test.ts` runs the real LFCP Bridge host
+on its fake Reminders account as a child process: openlfcp/bridge's test
+host (the bridge's `docs/devel/test-host.md`) at the commit in `bridge.lock`.
+
+- `node scripts/bridge-test-host.mjs [--bridge SRC] [--sdk-ts SRC] [--out DIR]`
+  fetches that commit (from GitHub by default; SRC may be a local clone that
+  has it) into a temporary directory, fetches the sdk-ts commit of that
+  checkout's own `sdk-ts.lock`, and runs the bridge's
+  `scripts/test-host-pack.mjs` there. The pack lands in
+  `vendor/bridge-test-host/` (gitignored, or `$LFCP_BRIDGE_TEST_HOST`), with
+  `test-host.json` recording the commit it was built from; the script fails
+  if that is not the locked commit. `--check` checks an existing pack only.
+- The host keeps the bridge's SDK pin: it runs as its own process, so this
+  repository's `sdk-ts.lock` does not have to match it.
+- The pack's native module matches the platform and Node version it was
+  built with: build it with the Node that runs the tests.
+- Without the pack (or the server) the test is skipped;
+  `LFCP_REQUIRE_BRIDGE=1` makes a missing or stale pack an error. CI's
+  `l2-bridge` job (`ci.yml`, ubuntu, every pull request) builds the server at
+  `server.lock`, packs the host and runs the test with both required.
+
+To move the pin: update `bridge.lock` to a commit of openlfcp/bridge's
+`main`, run the script and the test, and commit `bridge.lock`.
+
 ## Changes
 
 - Keep a pull request to one purpose, with tests for what it changes.
