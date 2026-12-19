@@ -333,8 +333,11 @@ export class SectionDriver {
           (b.preview.counts?.included ?? b.preview.items?.length ?? 0) - a.turnOn.included;
         return { kind: "changed", text: changedText(delta), view: preview(b.preview) };
       }
+      // A rejected drift publishes a new preview (A§6.1): wait for it; a failed one is final.
       const bad =
-        e?.code === "snapshot_changed" ? { kind: "preparing" as const } : failure(a.turnOn);
+        e?.code === "snapshot_changed" && e.state === "rejected"
+          ? { kind: "preparing" as const }
+          : failure(a.turnOn);
       if (bad !== undefined) return bad;
     }
     if (b?.state !== undefined && b.state !== "preview") {

@@ -337,3 +337,21 @@ it("does not start pairing when the bridge does not run pair-section, and says U
   expect(v).toMatchObject({ kind: "failed", retry: false });
   expect(v.kind === "failed" && v.message).toContain("Update LFCP Bridge");
 });
+
+it("surfaces a failed drift as a retryable failure, and the changed preview once one is shown", async () => {
+  const w = setup();
+  await w.driver.toggle(C, X);
+  const [rid] = w.first("preview");
+  w.show(PREVIEW);
+  w.event(rid, "applied");
+  await w.driver.turnOn(C, X, "Work", P1);
+  const [turnRid] = w.first("turn-on");
+  w.event(turnRid, "failed", "snapshot_changed");
+  expect(await w.view()).toEqual({
+    kind: "failed",
+    message: "Couldn't connect “Work” to Reminders.",
+    retry: true,
+  });
+  w.show({ ...PREVIEW, id: "p2", planHash: "h2" });
+  expect((await w.view()).kind).toBe("changed");
+});
