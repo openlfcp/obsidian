@@ -328,6 +328,7 @@ describe("the panel over the section driver", () => {
     reminders = new SectionReminders({
       app: () => new App() as never,
       driver: () => driver,
+      questions: () => null,
       control: () => connected,
       online: () => true,
       profile: async () => profile,

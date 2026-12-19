@@ -1509,6 +1509,11 @@ export default class OpenLfcpPlugin extends Plugin {
       this.runtime?.status.kind === "ready"
         ? (this.deviceService()?.sectionDriver() ?? null)
         : null,
+    questions: () =>
+      this.runtime?.status.kind === "ready"
+        ? (this.deviceService()?.sectionQuestions() ?? null)
+        : null,
+    exportDiagnostics: () => this.#openDiagnostics(),
     // The bridge connected here (U П1 "connected"); disconnected since: none.
     control: () => {
       const c = this.reminders.control();
