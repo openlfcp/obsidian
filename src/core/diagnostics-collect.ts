@@ -13,6 +13,11 @@ import type {
   SectionFacts,
 } from "./diagnostics";
 import type { LfcpRuntime } from "./lfcp/runtime";
+import {
+  type BridgeFacts,
+  bridgeFacts,
+  type ControlStateForDiagnostics,
+} from "./reminders/bridge-diagnostics";
 import type { JournalEntry, PendingCandidate } from "./sections/journal";
 
 export interface DiagnosticSources {
@@ -26,6 +31,8 @@ export interface DiagnosticSources {
       readonly missingNotes?: { readonly notes: number; readonly oldestDays: number };
     }>;
   } | null;
+  /** C's state of the bridge connected here (A§11), or none. */
+  readonly bridge?: (() => Promise<ControlStateForDiagnostics | undefined>) | null;
   readonly events: readonly DiagnosticEvent[];
   readonly plugin: string;
   readonly obsidian: string;
@@ -60,8 +67,11 @@ export async function collectDiagnostics(src: DiagnosticSources): Promise<Diagno
   const local = await runtime?.localStateDiagnostics().catch(() => null);
   const kept = await runtime?.keptDiscarded().catch(() => undefined);
   const status = runtime?.status;
+  const now = (src.now ?? Date.now)();
+  const c = await src.bridge?.().catch(() => undefined);
+  const bridge: BridgeFacts | undefined = c === undefined ? undefined : bridgeFacts(c, now);
   return {
-    generatedAt: (src.now ?? Date.now)(),
+    generatedAt: now,
     plugin: src.plugin,
     obsidian: src.obsidian,
     platform: src.platform,
@@ -83,6 +93,7 @@ export async function collectDiagnostics(src: DiagnosticSources): Promise<Diagno
             deleting: kept.filter((k) => !k.sent).length,
           },
         }),
+    ...(bridge === undefined ? {} : { bridge }),
     events: src.events,
   };
 }
