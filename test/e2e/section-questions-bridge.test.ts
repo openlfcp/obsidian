@@ -7,9 +7,11 @@
 //     rejected{already_answered}; the card ends as one "Done";
 //   - an answer to a question whose held set has since changed is rejected{snapshot_changed}, and the
 //     plugin shows the new question.
-// The second device's answer is committed through the Mac's port: the plugin has no way yet to
-// register another device in C, and the bridge's test device does that by hand (bridge
-// docs/devel/test-host.md, "Opening C as a plugin device").
+// The second device is a separate plugin installation, paired with the Mac. As the bridge's
+// docs/devel/test-host.md ("Opening C as a plugin device") says, it opens C only once the root of C
+// (the Mac) has registered it there (a DEVICE_GRANT and a key package, sent); the test does that by
+// hand, and the second device's own upkeep then syncs C's chain and key and opens C. Each device
+// answers from its own writer, so the two answers have their own ids and operation keys.
 //
 // Skipped without the reference server or the packed host; with LFCP_REQUIRE_BRIDGE=1 a missing or
 // stale pack is an error (the CI job "l2-bridge").
@@ -17,12 +19,27 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ResourceId } from "@openlfcp/core";
+import {
+  dekResolver,
+  leafPayload,
+  loadControlChain,
+  queueControlRecord,
+  queueKeyPackage,
+  signChain,
+} from "@openlfcp/client";
+import { dataEpoch, type ResourceId } from "@openlfcp/core";
+import { DEVICE_KIND, sealKeyPackage, signControlRecord } from "@openlfcp/wire";
 import { afterEach, expect, it, vi } from "vitest";
 import { packDir, packMismatch, readLock } from "../../scripts/bridge-test-host.mjs";
 import { type Host, startHost } from "../support/bridge-host";
 import { sleep } from "../support/lfcp-env";
-import { type LiveDevices, until, LiveDevices as World } from "../support/live-devices";
+import {
+  type LiveDevices,
+  type LiveInstallation,
+  pairDevice,
+  until,
+  LiveDevices as World,
+} from "../support/live-devices";
 import { type LiveServer, liveSkipReason, startLiveServer } from "../support/live-server";
 
 vi.setConfig({ testTimeout: 480_000, hookTimeout: 60_000 });
@@ -49,6 +66,45 @@ afterEach(async () => {
   dir = "";
 });
 
+/** The Mac, the root of C, registers `other` in C: a DEVICE_GRANT and a key package, sent. */
+async function registerInC(mac: LiveInstallation, other: LiveInstallation, C: ResourceId) {
+  const own = mac.runtime.collaborationContext();
+  const theirs = other.runtime.collaborationContext();
+  if (own === null || theirs === null) throw new Error("no collaboration context");
+  const chain = await loadControlChain(own.storage, C);
+  if (chain?.kind !== "linear") throw new Error("the Mac has no chain of C");
+  const dek = await dekResolver(own.storage, own.secrets, C)(chain.state.epoch.epoch);
+  if (dek === undefined) throw new Error("the Mac has no key of C");
+  const signer = own.principal.signer;
+  const root = own.principal.id;
+  const cert = signChain(
+    chain.state,
+    signer,
+    leafPayload(root, theirs.principal.signer.descriptor, DEVICE_KIND.PERSONAL, [1n, 2n, 3n], []),
+  );
+  const grant = signControlRecord(
+    { resourceId: C, controlSeq: chain.state.seq + 1n, prevControlId: chain.state.head },
+    { type: "DEVICE_GRANT", root, chain: cert },
+    signer,
+  );
+  await queueControlRecord(own.storage, grant.bytes);
+  const kp = await sealKeyPackage({
+    resourceId: C,
+    epoch: dataEpoch(0n),
+    controlHead: grant.recordId,
+    recipient: theirs.principal.signer.descriptor,
+    dek,
+    signer,
+  });
+  await queueKeyPackage(own.storage, kp.bytes);
+  await until(
+    "the Mac sent the grant",
+    async () =>
+      (await own.storage.outbound.list(C)).length === 0 ? true : (await sleep(100), false),
+    60_000,
+  );
+}
+
 type CState = {
   events?: Record<string, { state?: string; code?: string }>;
   questions?: Record<string, { snapshotHash: string; resolved?: unknown; superseded?: unknown }>;
@@ -60,6 +116,7 @@ it("two answers give one applied; a stale answer gives a new question", async (c
   server = await startLiveServer();
   world = new World(server.url);
   const mac = await world.installation("Mac");
+  const phone = await world.installation("Phone");
   const X = await mac.section("Work");
 
   host = startHost(server.url, dir);
@@ -93,7 +150,21 @@ it("two answers give one applied; a stale answer gives a new question", async (c
   const C = Uint8Array.from(Buffer.from(attempt.c, "hex")) as ResourceId;
   const port = await mac.service.controlPort(attempt.c);
   if (port === undefined) throw new Error("C not open");
+  // The second device: paired with the Mac, registered in C by it, then opens C by its own upkeep.
+  await pairDevice(mac, phone, "full");
+  await registerInC(mac, phone, C);
+  let upkeep = "";
+  await until(
+    `C open on the second device (${upkeep})`,
+    async () => {
+      const u = await phone.service.upkeep(true);
+      upkeep = JSON.stringify(u.issues);
+      return phone.runtime.controlPort?.(C) !== undefined ? true : (await sleep(500), false);
+    },
+    120_000,
+  );
   const questions = mac.service.sectionQuestions();
+  const phoneQuestions = phone.service.sectionQuestions();
   const state = () => port.state() as CState;
 
   let n = 0;
@@ -137,33 +208,22 @@ it("two answers give one applied; a stale answer gives a new question", async (c
   if (first === undefined) throw new Error("no card");
   expect(first.text).toContain("4 reminders were deleted");
 
-  // Two devices answer it: the plugin's, then another device's, committed beside it.
-  await questions.answer(C, X, first, "accept");
-  const other = await port.commit(
-    [
-      {
-        intent: "answer.create",
-        aid: "0196f2a0-0000-7000-8000-000000000001",
-        answer: {
-          qid: first.qid,
-          snapshotHash: first.snapshotHash,
-          choice: "accept",
-          at: new Date().toISOString(),
-        },
-      } as never,
-    ],
-    "other-device:0196f2a0-0000-7000-8000-000000000001",
-  );
-  expect(other.kind).not.toBe("rejected");
-  await outcome("0196f2a0-0000-7000-8000-000000000001");
+  // Two devices answer it, each through its own writer: the Mac's plugin and the second device.
+  await Promise.all([
+    questions.answer(C, X, first, "accept"),
+    phoneQuestions.answer(C, X, first, "accept"),
+  ]);
+  const answered = () =>
+    Object.values(state().events ?? {}).filter(
+      (e) => e.state === "applied" || e.code === "already_answered",
+    );
+  await until("both answers decided", () => (answered().length >= 2 ? true : undefined), 60_000);
   await until(
     "the question resolved",
     () => (state().questions?.[first.qid]?.resolved !== undefined ? true : undefined),
     60_000,
   );
-  const events = Object.values(state().events ?? {}).filter(
-    (e) => e.state === "applied" || e.code === "already_answered",
-  );
+  const events = answered();
   expect(events.filter((e) => e.state === "applied")).toHaveLength(1);
   expect(events.filter((e) => e.code === "already_answered")).toHaveLength(1);
   const done = await until(
