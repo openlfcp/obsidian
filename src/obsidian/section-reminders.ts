@@ -32,6 +32,11 @@ export interface SectionRemindersHost {
   control(): ResourceId | null;
   /** This Obsidian has a network connection. */
   online(): boolean;
+  /**
+   * A§3.5a: whether this plugin interprets C's profile, from the roster only; when it does
+   * not, the Mac's name there.
+   */
+  profile(C: ResourceId): Promise<{ readonly known: boolean; readonly roster?: string }>;
   /** U П6: mobile shows only the status line. */
   readonly mobile: boolean;
 }
@@ -76,13 +81,22 @@ export class SectionReminders {
     void this.refresh().catch(() => undefined);
   }
 
-  /** The timer: the drawn section's queued requests again, then its row. */
+  /**
+   * The timer: the drawn section's queued requests again, then its row. Without a bridge
+   * connected here, or with a C this plugin does not interpret (A§3.5a), only the row.
+   */
   async tick(): Promise<void> {
     const d = this.#drawn;
+    if (d === null || d.el.isConnected === false) return;
     const driver = this.host.driver();
     const C = this.host.control();
-    if (d === null || driver === null || C === null || d.el.isConnected === false) return;
-    await driver.sync(C, this.#X(d.target)).catch(() => undefined);
+    if (driver !== null && C !== null) {
+      const known = await this.host
+        .profile(C)
+        .then((p) => p.known)
+        .catch(() => true);
+      if (known) await driver.sync(C, this.#X(d.target)).catch(() => undefined);
+    }
     await this.refresh();
   }
 
@@ -100,6 +114,12 @@ export class SectionReminders {
     if (this.#drawn?.el === d.el) this.#render(d.el, d.target, row);
     if (row.kind === "panel" && (row.panel.kind === "preview" || row.panel.kind === "changed"))
       this.#preview(d.target, row.panel);
+    else if (row.kind === "panel" && row.panel.kind === "failed") {
+      // The preview asked from the dialog failed: the dialog says so, Turn on stays off.
+      const open = this.#modal;
+      if (open?.modal.showing === true && open.key === this.#key(d.target))
+        open.modal.fail(row.panel.message);
+    }
   }
 
   async #read(t: RemindersTarget): Promise<RemindersRow | null> {
@@ -107,10 +127,17 @@ export class SectionReminders {
     if (driver === null) return null;
     const C = this.host.control();
     if (C === null) return { kind: "unconnected" };
-    const panel = await driver
-      .view(C, this.#X(t), { section: t.title, online: this.host.online() })
-      .catch(() => null);
-    return panel === null ? null : { kind: "panel", panel };
+    const profile = await this.host.profile(C).catch(() => ({ known: true }) as const);
+    const roster =
+      "roster" in profile && profile.roster !== undefined ? { roster: profile.roster } : {};
+    // A failed read is thrown: the dialog's "Which tasks" says so (draw, tick and #act drop it).
+    const panel = await driver.view(C, this.#X(t), {
+      section: t.title,
+      online: this.host.online(),
+      profileKnown: profile.known,
+      ...roster,
+    });
+    return { kind: "panel", panel };
   }
 
   #render(el: HTMLElement, target: RemindersTarget, row: RemindersRow): void {
@@ -145,7 +172,14 @@ export class SectionReminders {
       return;
     }
     const modal = new RemindersPreviewModal(this.host.app(), panel, {
-      choose: (mode) => this.#act(target, (d, C, X) => d.choose(C, X, mode)),
+      // Not #act: a failure reaches the dialog, which keeps Turn on off and says so.
+      choose: async (mode) => {
+        const driver = this.host.driver();
+        const C = this.host.control();
+        if (driver === null || C === null) throw new Error("no bridge connected");
+        await driver.choose(C, this.#X(target), mode);
+        await this.refresh();
+      },
       turnOn: async (shown) => {
         const driver = this.host.driver();
         const C = this.host.control();

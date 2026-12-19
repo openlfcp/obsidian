@@ -17,6 +17,7 @@ import {
 } from "../../src/core/reminders/section-status";
 import { SectionReminders } from "../../src/obsidian/section-reminders";
 import {
+  PREVIEW_FAILED,
   RemindersPreviewModal,
   type RemindersRow,
   renderPreview,
@@ -282,6 +283,11 @@ describe("the panel over the section driver", () => {
   let control: FakeControl;
   let reminders: SectionReminders;
   let parent: FakeElement;
+  let driver: SectionDriver;
+  /** The bridge connected here (null: none). */
+  let connected: ResourceId | null;
+  /** What the roster says of C's profile (A§3.5a). */
+  let profile: { known: boolean; roster?: string };
 
   beforeEach(() => {
     modals.length = 0;
@@ -290,7 +296,9 @@ describe("the panel over the section driver", () => {
     control.data.status = { state: "running", heartbeatAt: new Date(NOW).toISOString() };
     control.data.approvals.P = { role: "section", resource: REF, principal: "P", revoked: false };
     const store = new Map<string, unknown>();
-    const driver = new SectionDriver({
+    connected = C;
+    profile = { known: true };
+    driver = new SectionDriver({
       pairings: {
         start: async () => ({ kind: "busy" }) as never,
         all: async () => ({}),
@@ -306,16 +314,20 @@ describe("the panel over the section driver", () => {
     reminders = new SectionReminders({
       app: () => new App() as never,
       driver: () => driver,
-      control: () => C,
+      control: () => connected,
       online: () => true,
+      profile: async () => profile,
       mobile: false,
     });
     parent = el();
   });
 
-  /** The bridge answers the section's preview request with `p`. */
+  /** The bridge answers the section's latest preview request with `p`. */
   const answer = (p: ControlPreview) => {
-    const [rid] = Object.entries(control.data.requests).find(([, r]) => r.op === "preview") ?? [];
+    const [rid] =
+      Object.entries(control.data.requests)
+        .filter(([, r]) => r.op === "preview")
+        .at(-1) ?? [];
     if (rid === undefined) throw new Error("no preview request");
     control.data.events[rid] = { state: "applied" };
     control.data.bindings[REF] = { state: "preview", list: p.list, preview: p };
@@ -379,5 +391,127 @@ describe("the panel over the section driver", () => {
     await settle();
     expect(modal.showing).toBe(true);
     expect(Object.values(control.data.requests).some((r) => r.op === "turn-on")).toBe(false);
+  });
+  /** The requests sent to C, in order: op and the args that tell them apart. */
+  const sent = () =>
+    Object.values(control.data.requests).map((r) =>
+      r.op === "preview" ? `preview:${r.args.filter}` : `${r.op}:${JSON.stringify(r.args)}`,
+    );
+
+  it("another Which tasks turns Turn on off until its preview comes, then approves that one", async () => {
+    const modal = await openPreview();
+    const select = modal.contentEl.findAll("select")[0];
+    if (select === undefined) throw new Error("no filter");
+    select.value = "mine";
+    select.trigger("change");
+    // At once, before the driver is even asked.
+    expect(button(modal.contentEl, "Turn on").getAttribute("aria-disabled")).toBe("true");
+    await settle();
+    await reminders.tick();
+    await settle();
+    expect(modal.contentEl.textContent).toContain("Preparing…");
+    expect(modal.contentEl.findAll("select")[0]?.value).toBe("mine");
+    button(modal.contentEl, "Turn on").click();
+    await settle();
+    expect(sent()).toEqual(["preview:default", "preview:mine"]);
+    // The driver refuses the old plan too: C has not answered the new filter.
+    expect(await driver.turnOn(C, X, "Work", { previewId: "p1", planHash: "h1" })).toEqual({
+      kind: "unavailable",
+    });
+    expect(sent()).toEqual(["preview:default", "preview:mine"]);
+
+    answer({ ...PREVIEW, id: "p2", planHash: "h2", filter: "mine", list: "LFCP · Work" });
+    await reminders.tick();
+    const on = button(modal.contentEl, "Turn on");
+    expect(on.getAttribute("aria-disabled")).toBeNull();
+    on.click();
+    await settle();
+    expect(sent()).toEqual([
+      "preview:default",
+      "preview:mine",
+      'turn-on:{"previewId":"p2","planHash":"h2"}',
+    ]);
+  });
+
+  it("a preview of another Which tasks that fails is said in the dialog, Turn on stays off", async () => {
+    const modal = await openPreview();
+    const select = modal.contentEl.findAll("select")[0];
+    if (select === undefined) throw new Error("no filter");
+    select.value = "all";
+    select.trigger("change");
+    await settle();
+    const [rid] =
+      Object.entries(control.data.requests)
+        .filter(([, r]) => r.op === "preview")
+        .at(-1) ?? [];
+    control.data.events[rid as string] = { state: "failed" };
+    await reminders.tick();
+    expect(modal.contentEl.textContent).toContain("Couldn't connect “Work” to Reminders.");
+    expect(button(modal.contentEl, "Turn on").getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("a choice that cannot be asked says so in the dialog", async () => {
+    const modal = new RemindersPreviewModal(
+      new App() as never,
+      {
+        kind: "preview",
+        view: previewView({ section: "Work", preview: PREVIEW, service: CERTIFIED }),
+      },
+      {
+        choose: async () => {
+          throw new Error("storage");
+        },
+        turnOn: async () => ({ kind: "sent" }),
+        cancel: async () => undefined,
+      },
+    );
+    modal.open();
+    const content = modal.contentEl as unknown as FakeElement;
+    const select = content.findAll("select")[0];
+    if (select === undefined) throw new Error("no filter");
+    select.value = "mine";
+    select.trigger("change");
+    await settle();
+    expect(content.textContent).toContain(PREVIEW_FAILED);
+    expect(button(content, "Turn on").getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("an unchanged preview on a tick does not redraw the dialog", async () => {
+    const modal = await openPreview();
+    const before = modal.contentEl.children[0];
+    await reminders.tick();
+    await reminders.tick();
+    expect(modal.contentEl.children[0]).toBe(before);
+    answer({ ...PREVIEW, id: "p2", planHash: "h2", list: "LFCP · Work" });
+    control.data.events[Object.keys(control.data.requests).at(-1) as string] = { state: "stale" };
+    await reminders.tick();
+    expect(modal.contentEl.children[0]).not.toBe(before);
+  });
+
+  it("a C of a newer profile shows only the roster's line and is sent nothing (A§3.5a)", async () => {
+    profile = { known: false, roster: "MacBook Air" };
+    reminders.draw(asEl(parent), { resource: REF, title: "Work" });
+    await settle();
+    await reminders.tick();
+    expect(firstLine(parent.children[0] as FakeElement)).toBe(
+      "Show in Reminders · Reminders bridge · MacBook Air — update Shared Tasks",
+    );
+    expect(sent()).toEqual([]);
+  });
+
+  it("the bridge disconnected: the drawn row says Connect Apple Reminders first", async () => {
+    const modal = await openPreview();
+    button(modal.contentEl, "Turn on").click();
+    await settle();
+    const [rid] = Object.entries(control.data.requests).find(([, r]) => r.op === "turn-on") ?? [];
+    control.data.events[rid as string] = { state: "applied" };
+    control.data.bindings[REF] = { ...ON, lastCompleteCheckAt: new Date(NOW).toISOString() };
+    await reminders.tick();
+    const row = parent.children[0] as FakeElement;
+    expect(firstLine(row)).toBe("Show in Reminders · Up to date · checked just now");
+    connected = null;
+    await reminders.tick();
+    expect(row.textContent).toContain("Connect Apple Reminders first");
+    expect(button(row, "Show in Reminders").getAttribute("aria-checked")).toBe("false");
   });
 });

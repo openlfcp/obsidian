@@ -19,6 +19,8 @@ export const SHOW_IN_REMINDERS = "Show in Reminders";
 /** U П2: the toggle without a connected bridge. */
 export const CONNECT_FIRST = "Connect Apple Reminders first";
 export const PREPARING = "Preparing…";
+/** The preview of another "Which tasks" could not be asked or read. */
+export const PREVIEW_FAILED = "Couldn't update the preview. Try again.";
 
 /** What the row draws: no bridge connected here, or the section's panel. */
 export type RemindersRow =
@@ -105,16 +107,27 @@ export interface PreviewHandlers {
 
 let reasonIds = 0;
 
-/** The preview's body (U П2): what is added and left out, Which tasks, [Cancel] [Turn on]. */
+/**
+ * The preview's body (U П2): what is added and left out, Which tasks, [Cancel] [Turn on].
+ * `pending`: another "Which tasks" was chosen and its preview is not here yet (or failed,
+ * with the text that says so); Turn on approves nothing until it is.
+ */
 export function renderPreview(
   el: HTMLElement,
   view: PreviewView,
   h: PreviewHandlers,
   /** U П2 "preview is out of date": what changed since the person looked. */
   changed?: string,
+  pending?: { readonly mode: FilterMode; readonly failed?: string },
 ): void {
   el.empty();
   if (changed !== undefined) el.createEl("p", { text: changed, cls: "openlfcp-reminders-changed" });
+  if (pending !== undefined)
+    el.createEl("p", {
+      text: pending.failed ?? PREPARING,
+      cls: "openlfcp-reminders-status",
+      attr: { role: "status" },
+    });
   el.createEl("p", { text: view.added });
   if (view.notAdded !== undefined) el.createEl("p", { text: view.notAdded });
   if (view.oldList !== undefined) el.createEl("p", { text: view.oldList });
@@ -129,24 +142,29 @@ export function renderPreview(
     // The mockup's "Which tasks" menu: the three QB10 modes, the current one chosen.
     const id = `openlfcp-reminders-filter-${reasonIds}`;
     el.createEl("label", { text: "Which tasks:", attr: { for: id } });
-    const select = el.createEl("select", { cls: "dropdown", attr: { id } });
+    const select = el.createEl("select", {
+      cls: "dropdown",
+      attr: { id, [ROW_KEY]: "preview:filter" },
+    });
     for (const f of view.filters) {
       const o = select.createEl("option", { text: f.label, value: f.mode });
-      if (f.mode === view.filter) o.setAttribute("selected", "");
+      if (f.mode === (pending?.mode ?? view.filter)) o.setAttribute("selected", "");
     }
-    select.value = view.filter;
+    select.value = pending?.mode ?? view.filter;
     select.addEventListener("change", () => h.choose(select.value as FilterMode));
   }
   const buttons = el.createDiv({ cls: "modal-button-container" });
-  buttons.createEl("button", { text: "Cancel" }).addEventListener("click", h.cancel);
+  button(buttons, "Cancel", "preview:cancel", h.cancel);
   const on = buttons.createEl("button", { text: "Turn on", cls: "mod-cta" });
-  if (!view.turnOn) {
+  on.setAttribute(ROW_KEY, "preview:turn-on");
+  const enabled = view.turnOn && pending === undefined;
+  if (!enabled) {
     on.setAttribute("aria-disabled", "true");
     on.addClass("is-disabled");
     if (view.blocked !== undefined) on.setAttribute("aria-describedby", reason);
   }
   on.addEventListener("click", () => {
-    if (view.turnOn) h.turnOn();
+    if (enabled) h.turnOn();
   });
 }
 
@@ -163,6 +181,11 @@ export class RemindersPreviewModal extends Modal {
   /** Turn on was sent: closing it does not cancel. */
   #sent = false;
   #showing = false;
+  /**
+   * Another "Which tasks" was chosen: Turn on is off until a preview other than `from`
+   * comes, or any once the choice is asked (`asked`); `failed` says it could not be.
+   */
+  #pending: { mode: FilterMode; from: string; asked: boolean; failed?: string } | undefined;
 
   constructor(
     app: App,
@@ -183,9 +206,39 @@ export class RemindersPreviewModal extends Modal {
     return this.#showing;
   }
 
+  /** C's preview again (every tick): redrawn only when it is another one. */
   update(panel: Extract<SectionPanel, { kind: "preview" | "changed" }>): void {
+    const was = this.#panel;
+    const p = this.#pending;
+    const answered = p !== undefined && (p.asked || panel.view.previewId !== p.from);
+    if (answered) this.#pending = undefined;
     this.#panel = panel;
+    const same =
+      was.kind === panel.kind &&
+      was.view.previewId === panel.view.previewId &&
+      was.view.planHash === panel.view.planHash &&
+      was.view.turnOn === panel.view.turnOn &&
+      (was.kind !== "changed" || panel.kind !== "changed" || was.text === panel.text);
+    if (this.#showing && (!same || answered)) this.#render();
+  }
+
+  /** The preview asked from the dialog failed: it says so; Turn on stays off. */
+  fail(message: string): void {
+    if (this.#pending === undefined || this.#pending.failed === message) return;
+    this.#pending = { ...this.#pending, failed: message };
     if (this.#showing) this.#render();
+  }
+
+  async #choose(mode: FilterMode): Promise<void> {
+    const pending = { mode, from: this.#panel.view.previewId, asked: false };
+    this.#pending = pending;
+    this.#render();
+    try {
+      await this.port.choose(mode);
+      if (this.#pending === pending) pending.asked = true;
+    } catch {
+      if (this.#pending === pending) this.fail(PREVIEW_FAILED);
+    }
   }
 
   override onOpen(): void {
@@ -197,17 +250,29 @@ export class RemindersPreviewModal extends Modal {
 
   #render(): void {
     const p = this.#panel;
+    // A redraw keeps focus on the control it was on.
+    const el = this.contentEl;
+    const active = el.ownerDocument?.activeElement ?? null;
+    const focused = active !== null && el.contains(active) ? active.getAttribute(ROW_KEY) : null;
     this.setTitle(p.view.title);
+    const pending = this.#pending;
     renderPreview(
-      this.contentEl,
+      el,
       p.view,
       {
-        choose: (mode) => void this.port.choose(mode),
+        choose: (mode) => void this.#choose(mode),
         turnOn: () => void this.#turnOn(),
         cancel: () => this.close(),
       },
       p.kind === "changed" ? p.text : undefined,
+      pending === undefined
+        ? undefined
+        : {
+            mode: pending.mode,
+            ...(pending.failed === undefined ? {} : { failed: pending.failed }),
+          },
     );
+    if (focused !== null) el.querySelector<HTMLElement>(`[${ROW_KEY}="${focused}"]`)?.focus();
   }
 
   async #turnOn(): Promise<void> {

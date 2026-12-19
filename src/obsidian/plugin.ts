@@ -67,6 +67,7 @@ import { MutationGuard } from "../core/projection/guard";
 import { ProjectionNotices } from "../core/projection/notices";
 import { applyRepair } from "../core/projection/reassociation";
 import { type NoteIO, type NoteOutcome, ProjectionWriter } from "../core/projection/writer";
+import { rosterMac } from "../core/reminders/section-status";
 import { readableCopy, sharedSectionText } from "../core/sections/clipboard";
 import type { TargetCapture } from "../core/sections/target";
 import { normalizeSettings, type Settings } from "../core/settings";
@@ -1516,6 +1517,14 @@ export default class OpenLfcpPlugin extends Plugin {
         : null;
     },
     online: () => navigator.onLine,
+    // A§3.5a: a C of a newer profile is not interpreted; its Mac is named from the roster.
+    profile: async (C) => {
+      const service = this.runtime?.status.kind === "ready" ? this.deviceService() : null;
+      const p = await service?.controlProfile(toHex(C));
+      if (p === undefined || p.known) return { known: true };
+      const mac = p.name === undefined ? undefined : rosterMac(p.name);
+      return mac === undefined ? { known: false } : { known: false, roster: mac };
+    },
     mobile: Platform.isMobile,
   });
 
