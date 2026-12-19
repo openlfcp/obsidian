@@ -76,7 +76,16 @@ function renderNotice(el: HTMLElement, n: Notice, run: (a: NoticeAction) => void
   box.createEl("p", { text: n.text });
   if (n.more !== undefined) box.createEl("p", { text: n.more });
   for (const action of n.actions) {
-    if (action === "contact-support")
+    if (n.disabled?.action === action) {
+      const b = button(
+        box,
+        NOTICE_LABELS[action as Exclude<NoticeAction, "contact-support">],
+        `reminders:notice-${action}`,
+        () => {},
+      );
+      b.setAttribute("aria-disabled", "true");
+      box.createEl("p", { text: n.disabled.why, cls: "setting-item-description" });
+    } else if (action === "contact-support")
       box.createEl("a", {
         text: "Contact support",
         href: SUPPORT_URL,
@@ -138,9 +147,14 @@ export function renderRemindersRow(
     if (p.line.kind === "update-plugin") button(el, UPDATE, "reminders:update", h.updatePlugin);
     if (p.activeList !== undefined)
       el.createDiv({ text: p.activeList, cls: "setting-item-description" });
-    if (controls?.note !== undefined)
-      el.createDiv({ text: controls.note, cls: "setting-item-description" });
-    if (controls?.notice !== undefined) renderNotice(el, controls.notice, h.notice);
+    // U П6, A§7.2: on mobile only the status line.
+    if (h.statusOnly !== true) {
+      if (controls?.why !== undefined)
+        el.createDiv({ text: controls.why, cls: "setting-item-description" });
+      if (controls?.note !== undefined)
+        el.createDiv({ text: controls.note, cls: "setting-item-description" });
+      if (controls?.notice !== undefined) renderNotice(el, controls.notice, h.notice);
+    }
     if (controls?.remove === true && h.statusOnly !== true)
       button(el, "Remove from Reminders…", "reminders:remove", h.remove);
     if (p.card !== undefined) {
@@ -150,7 +164,7 @@ export function renderRemindersRow(
     }
   } else if (p.kind === "off") {
     if (p.full !== undefined) el.createDiv({ text: p.full, cls: "setting-item-description" });
-    if (p.notice !== undefined) renderNotice(el, p.notice, h.notice);
+    if (p.notice !== undefined && h.statusOnly !== true) renderNotice(el, p.notice, h.notice);
   } else if (p.kind === "failed") {
     const f = el.createDiv({ cls: "openlfcp-reminders-failed", attr: { role: "status" } });
     f.createEl("p", { text: p.message });

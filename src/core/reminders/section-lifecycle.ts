@@ -17,6 +17,8 @@ export interface Notice {
   /** A second paragraph (U П2 "ждёт отзыва"). */
   readonly more?: string;
   readonly actions: readonly NoticeAction[];
+  /** An action the bridge cannot run: shown disabled, with why (A§3.5a). */
+  readonly disabled?: { readonly action: NoticeAction; readonly why: string };
 }
 
 /** What the controls of a section's row do. */
@@ -28,6 +30,8 @@ export interface SectionControls {
   readonly toggle: "on" | "off" | "locked";
   /** The line under an off section's row. */
   readonly note?: string;
+  /** Why the toggle is locked, when the bridge lacks the op (A§3.5a "Update LFCP Bridge"). */
+  readonly why?: string;
   readonly notice?: Notice;
   /** "Remove from Reminders…" is offered (with the list the dialog names). */
   readonly remove?: true;

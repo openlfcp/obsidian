@@ -49,6 +49,7 @@ import {
   type StatusLine,
   statusLine,
   uncertified,
+  unknownAttention,
   unsaved,
   updateBridge,
 } from "./section-status";
@@ -464,19 +465,33 @@ export class SectionDriver {
     const remove = can("remove")
       ? ({ remove: true, ...(b.list ? { list: b.list } : {}) } as const)
       : {};
+    const why = updateBridge(state?.service);
     if (b.state === "off")
       return {
         toggle: can("resume-binding") ? "off" : "locked",
+        ...(can("resume-binding") ? {} : { why }),
         note: offNote(b.list),
         ...withNotice(),
         ...remove,
       };
-    if (b.state === "needs-attention")
+    if (b.state === "needs-attention") {
+      // A§3.5a: a code this plugin does not know is only "Update Shared Tasks".
+      if (unknownAttention(b)) return { toggle: "locked", ...withNotice() };
       return { toggle: "locked", ...withNotice(needsAttentionNotice(section)), ...remove };
+    }
     const toggle = can("turn-off") ? "on" : "locked";
-    if (b.state === "partly-synced" || (b.state === "on" && unsaved(b) > 0))
-      return { toggle, ...withNotice(partlySyncedNotice(section, unsaved(b))) };
-    return b.state === "on" ? { toggle, ...withNotice() } : { toggle: "locked", ...withNotice() };
+    const lockedWhy = can("turn-off") ? {} : { why };
+    if (b.state === "partly-synced" || (b.state === "on" && unsaved(b) > 0)) {
+      const n = partlySyncedNotice(section, unsaved(b));
+      return {
+        toggle,
+        ...lockedWhy,
+        ...withNotice(can("retry-helper") ? n : { ...n, disabled: { action: "try-again", why } }),
+      };
+    }
+    return b.state === "on"
+      ? { toggle, ...lockedWhy, ...withNotice() }
+      : { toggle: "locked", ...withNotice() };
   }
 
   /** What the section panel shows (U П2, П4). */
@@ -531,11 +546,22 @@ export class SectionDriver {
     const le = ev(L);
     let notice: Notice | undefined;
     if (L?.op === "remove") {
-      if (le?.state === "applied")
+      if (le?.state === "applied") {
+        // The host finishes at bridge.lock: the devices' approvals are revoked after (A§6.3).
+        const approved = Object.values(state?.approvals ?? {}).some(
+          (x) => x.role === "section" && x.resource === ref && !x.revoked,
+        );
+        if (approved)
+          return {
+            kind: "status",
+            line: { kind: "finishing", text: "Finishing…" },
+            controls: { toggle: "locked", notice: finishingRemovalNotice(o.section) },
+          };
         return {
           kind: "off",
           notice: removedNotice(o.section, L.list, markerRetired(le.detail)),
         };
+      }
       if (le?.state === "rejected" && le.code === "unresolved_work")
         notice = unresolvedNotice(o.section, unresolvedCount(le.detail));
       else if (L.refused !== undefined || (le?.state !== undefined && FINAL_BAD.has(le.state)))
@@ -554,7 +580,8 @@ export class SectionDriver {
         };
     }
 
-    if (a.turnOn !== undefined) {
+    // A Turn on that ended in needs attention shows that binding's controls (A§6.3), not a retry.
+    if (a.turnOn !== undefined && b?.state !== "needs-attention") {
       const e = ev(a.turnOn);
       if (
         e?.code === "snapshot_changed" &&

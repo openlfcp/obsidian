@@ -148,6 +148,7 @@ describe("statusLine", () => {
       ],
       [ok({ status: { state: "reconnecting" }, binding: { state: "turning-on" } }), "finishing"],
       [ok({ status: { state: "reconnecting" } }), "reconnecting"],
+      [ok({ status: { state: "reconnecting" }, binding: { state: "off" } }), "off"],
       [ok({ binding: { state: "needs-answer" } }), "needs-answer"],
       [ok({ binding: { ...ok().binding, refused: 1, pending: { toApple: 3 } } }), "partly-synced"],
       [ok({ binding: { ...ok().binding, pending: { toApple: 200, toLfcp: 50 } } }), "syncing"],

@@ -149,7 +149,9 @@ export function connectedSections(
   const out = new Set<string>();
   for (const a of Object.values(state.approvals))
     if (a.role === "section" && !a.revoked) out.add(a.resource);
-  for (const X of Object.keys(state.bindings ?? {})) out.add(X);
+  // A removed binding C still lists frees its place once its approval is revoked (A§6.3).
+  const bindings = (state.bindings ?? {}) as Record<string, { state?: string } | undefined>;
+  for (const [X, b] of Object.entries(bindings)) if (b?.state !== "removed") out.add(X);
   return out;
 }
 

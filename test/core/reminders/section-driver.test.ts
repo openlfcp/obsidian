@@ -133,7 +133,10 @@ it("asks a preview, shows it with its labels and reasons, and turns on with its 
     kind: "status",
     line: { kind: "up-to-date", text: "Up to date · checked 3 min ago" },
     // This bridge does not run turn-off (A§3.5a): the toggle does not act.
-    controls: { toggle: "locked" },
+    controls: {
+      toggle: "locked",
+      why: "Update LFCP Bridge on MacBook Air to use this (menu → Check for Updates…)",
+    },
   });
 });
 

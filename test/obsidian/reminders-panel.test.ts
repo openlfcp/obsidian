@@ -216,6 +216,37 @@ describe("the Show in Reminders row", () => {
     expect(root.findAll("button")).toEqual([]);
     expect(firstLine(root)).toBe("Up to date · checked 3 min ago");
   });
+
+  it("mobile: a partly synced section shows no notice or action", () => {
+    const root = el();
+    renderRemindersRow(
+      asEl(root),
+      {
+        kind: "panel",
+        panel: {
+          kind: "status",
+          line: statusLine(facts()),
+          controls: {
+            toggle: "on",
+            note: "note",
+            notice: { text: "1 change couldn't be saved.", actions: ["try-again"] },
+          },
+        },
+      },
+      {
+        toggle: () => undefined,
+        turnOff: () => undefined,
+        turnOnAgain: () => undefined,
+        remove: () => undefined,
+        notice: () => undefined,
+        dismissCard: () => undefined,
+        updatePlugin: () => undefined,
+        statusOnly: true,
+      },
+    );
+    expect(root.findAll("button")).toEqual([]);
+    expect(root.textContent).not.toContain("couldn't be saved");
+  });
 });
 
 const PREVIEW: ControlPreview = {

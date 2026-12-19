@@ -233,6 +233,7 @@ describe("Remove", () => {
     expect(toggle().getAttribute("aria-disabled")).toBe("true");
     expect(buttons()).not.toContain("Remove from Reminders…");
 
+    control.data.approvals = {};
     answer("remove", { state: "applied", detail: JSON.stringify({ markerRetired: true }) });
     control.data.bindings[REF] = { ...BOUND, state: "removed" };
     await redraw();
@@ -249,6 +250,7 @@ describe("Remove", () => {
     await redraw();
     await press("Remove from Reminders…");
     await press("Remove", (modals.at(-1) as unknown as { contentEl: FakeElement }).contentEl);
+    control.data.approvals = {};
     answer("remove", {
       state: "applied",
       detail: JSON.stringify({ markerRetired: false, reason: "no_tcc" }),
@@ -318,6 +320,20 @@ describe("Remove", () => {
     expect(text()).toContain("Finishing removal of “Work”…");
     expect(text()).toContain("Open Obsidian on a computer where you manage devices.");
   });
+
+  it("an applied Remove waits for the approvals to be revoked, then names the outcome", async () => {
+    bind({ state: "off" });
+    await redraw();
+    await press("Remove from Reminders…");
+    await press("Remove", (modals.at(-1) as unknown as { contentEl: FakeElement }).contentEl);
+    answer("remove", { state: "applied" });
+    await redraw();
+    expect(text()).toContain("Finishing removal of “Work”…");
+    expect(buttons()).not.toContain("OK");
+    control.data.approvals = {};
+    await redraw();
+    expect(text()).toContain("“Work” was removed from Reminders.");
+  });
 });
 
 describe("capacity", () => {
@@ -336,6 +352,21 @@ describe("capacity", () => {
     toggle().click();
     await settle();
     expect(requests("preview")).toHaveLength(0);
+  });
+
+  it("a removed binding C still lists does not take a place", async () => {
+    for (let i = 0; i < 7; i++)
+      control.data.bindings[toBase64url(new Uint8Array(32).fill(10 + i))] = {
+        ...BOUND,
+        state: "off",
+      };
+    control.data.bindings[toBase64url(new Uint8Array(32).fill(30))] = {
+      ...BOUND,
+      state: "removed",
+    };
+    control.data.approvals = {};
+    await redraw();
+    expect(text()).not.toContain("sections are connected");
   });
 
   it("this section's own binding is not counted against it", async () => {
@@ -366,6 +397,16 @@ describe("needs attention", () => {
   });
 });
 
+describe("an unknown needs-attention code", () => {
+  it("is Update Shared Tasks, without support controls or Remove", async () => {
+    bind({ state: "needs-attention", needsAttention: { code: "from_the_future" } });
+    await redraw();
+    expect(text()).toContain("Update Shared Tasks to see this");
+    expect(buttons()).not.toContain("Remove from Reminders…");
+    expect(buttons()).not.toContain("Export diagnostics");
+  });
+});
+
 describe("partly synced", () => {
   it("shows what couldn't be saved with Try again, which sends retry-helper", async () => {
     bind({ state: "partly-synced", refused: 1 });
@@ -381,6 +422,18 @@ describe("partly synced", () => {
     });
     await press("Export diagnostics");
     expect(exported).toBe(1);
+  });
+
+  it("without retry-helper, Try again is disabled and says to update the bridge", async () => {
+    control.data.service = {
+      ...control.data.service,
+      protocol: { v: 1, ops: OPS.filter((o) => o !== "retry-helper") },
+    } as never;
+    bind({ state: "partly-synced", refused: 1 });
+    await redraw();
+    const t = parent.findAll("button").find((x) => x.text === "Try again");
+    expect(t?.getAttribute("aria-disabled")).toBe("true");
+    expect(text()).toContain("Update LFCP Bridge on MacBook Air");
   });
 
   it("a section that is on with a refused change shows the same", async () => {

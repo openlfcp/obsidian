@@ -48,6 +48,30 @@ const KNOWN_STATES: ReadonlySet<string> = new Set([
   "removed",
 ]);
 
+/** The needs-attention codes of the bridge's support runbook; another one is "Update Shared Tasks" (A§3.5a). */
+const KNOWN_ATTENTION: ReadonlySet<string> = new Set([
+  "unknown_outcome",
+  "ambiguous_match",
+  "shared_item",
+  "import_ambiguous",
+  "foreign_bridge",
+  "ownership_lost",
+  "migration",
+  "bootstrap.list.unknown",
+  "bootstrap.marker.unknown",
+  "list_missing",
+  "helper_unavailable",
+  "safe_mode",
+]);
+
+/** A needs-attention binding whose code this plugin does not know (A§3.5a). */
+export const unknownAttention = (b?: {
+  readonly needsAttention?: { readonly code?: string } | null;
+}) => {
+  const code = b?.needsAttention?.code;
+  return code !== undefined && !KNOWN_ATTENTION.has(code);
+};
+
 export interface ControlService {
   readonly label?: string;
   readonly macos?: string;
@@ -200,7 +224,10 @@ export function statusLine(f: StatusFacts): StatusLine {
     return line("stopped", `Stopped — open LFCP Bridge on ${macName(f.service)}`);
   const b = f.binding;
   const state = b?.state;
-  if (state === "needs-attention") return line("needs-attention", "Needs attention");
+  if (state === "needs-attention")
+    return unknownAttention(b)
+      ? line("update-plugin", UPDATE_PLUGIN)
+      : line("needs-attention", "Needs attention");
   if (bridge === "paused") return line("paused", `Paused on ${macName(f.service)}`);
   const cert = f.service?.cert?.state;
   if (cert !== undefined && cert !== "certified")
@@ -217,8 +244,8 @@ export function statusLine(f: StatusFacts): StatusLine {
     b?.lifecycle?.op === "remove"
   )
     return line("finishing", "Finishing…");
-  if (bridge === "reconnecting") return line("reconnecting", "Reconnecting to Reminders…");
   if (state === "off") return line("off", "Off");
+  if (bridge === "reconnecting") return line("reconnecting", "Reconnecting to Reminders…");
   if (state === "needs-answer") return line("needs-answer", "Needs your answer");
   if (state === "partly-synced") return line("partly-synced", partlySyncedText(unsaved(b)));
   if (state !== "on") return line("none");
