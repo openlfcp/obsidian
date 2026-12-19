@@ -7,9 +7,8 @@
 //     rejected{already_answered}; the card ends as one "Done";
 //   - an answer to a question whose held set has since changed is rejected{snapshot_changed}, and the
 //     plugin shows the new question.
-// The second device's answer is committed through the Mac's port: the plugin has no way yet to
-// register another device in C, and the bridge's test device does that by hand (bridge
-// docs/devel/test-host.md, "Opening C as a plugin device").
+// The second device is paired with the Mac, registered in C by the Mac's upkeep, and answers from
+// its own writer, so the two answers have their own ids and operation keys.
 //
 // Skipped without the reference server or the packed host; with LFCP_REQUIRE_BRIDGE=1 a missing or
 // stale pack is an error (the CI job "l2-bridge").
@@ -22,7 +21,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { packDir, packMismatch, readLock } from "../../scripts/bridge-test-host.mjs";
 import { type Host, startHost } from "../support/bridge-host";
 import { sleep } from "../support/lfcp-env";
-import { type LiveDevices, until, LiveDevices as World } from "../support/live-devices";
+import { type LiveDevices, pairDevice, until, LiveDevices as World } from "../support/live-devices";
 import { type LiveServer, liveSkipReason, startLiveServer } from "../support/live-server";
 
 vi.setConfig({ testTimeout: 480_000, hookTimeout: 60_000 });
@@ -60,6 +59,7 @@ it("two answers give one applied; a stale answer gives a new question", async (c
   server = await startLiveServer();
   world = new World(server.url);
   const mac = await world.installation("Mac");
+  const phone = await world.installation("Phone");
   const X = await mac.section("Work");
 
   host = startHost(server.url, dir);
@@ -93,6 +93,21 @@ it("two answers give one applied; a stale answer gives a new question", async (c
   const C = Uint8Array.from(Buffer.from(attempt.c, "hex")) as ResourceId;
   const port = await mac.service.controlPort(attempt.c);
   if (port === undefined) throw new Error("C not open");
+  // The second device, paired with the Mac; the Mac registers it in C (upkeep, §7.4) and it opens C.
+  await pairDevice(mac, phone, "full");
+  let upkeep = "";
+  await until(
+    `C open on the second device (${upkeep})`,
+    async () => {
+      const m = await mac.service.upkeep(true);
+      const u = await phone.service.upkeep(true);
+      upkeep = JSON.stringify({ mac: m.issues, own: u.issues });
+      if (phone.runtime.controlPort?.(C) !== undefined) return true;
+      if (await phone.runtime.openControl?.(C, server?.url ?? "")) return true;
+      return await sleep(1000), false;
+    },
+    120_000,
+  );
   const questions = mac.service.sectionQuestions();
   const state = () => port.state() as CState;
 
@@ -137,33 +152,23 @@ it("two answers give one applied; a stale answer gives a new question", async (c
   if (first === undefined) throw new Error("no card");
   expect(first.text).toContain("4 reminders were deleted");
 
-  // Two devices answer it: the plugin's, then another device's, committed beside it.
-  await questions.answer(C, X, first, "accept");
-  const other = await port.commit(
-    [
-      {
-        intent: "answer.create",
-        aid: "0196f2a0-0000-7000-8000-000000000001",
-        answer: {
-          qid: first.qid,
-          snapshotHash: first.snapshotHash,
-          choice: "accept",
-          at: new Date().toISOString(),
-        },
-      } as never,
-    ],
-    "other-device:0196f2a0-0000-7000-8000-000000000001",
-  );
-  expect(other.kind).not.toBe("rejected");
-  await outcome("0196f2a0-0000-7000-8000-000000000001");
+  // Two devices answer it, each through its own writer: the Mac's plugin and a second device.
+  const phoneQuestions = phone.service.sectionQuestions();
+  await Promise.all([
+    questions.answer(C, X, first, "accept"),
+    phoneQuestions.answer(C, X, first, "accept"),
+  ]);
+  const answered = () =>
+    Object.entries(state().events ?? {}).filter(
+      ([, e]) => e.state === "applied" || e.code === "already_answered",
+    );
+  await until("both answers decided", () => (answered().length >= 2 ? true : undefined), 60_000);
   await until(
     "the question resolved",
     () => (state().questions?.[first.qid]?.resolved !== undefined ? true : undefined),
     60_000,
   );
-  const events = Object.values(state().events ?? {}).filter(
-    (e) => e.state === "applied" || e.code === "already_answered",
-  );
+  const events = answered().map(([, e]) => e);
   expect(events.filter((e) => e.state === "applied")).toHaveLength(1);
   expect(events.filter((e) => e.code === "already_answered")).toHaveLength(1);
   const done = await until(
