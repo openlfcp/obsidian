@@ -4,8 +4,8 @@
 // server. The plugin (DeviceService, no Obsidian UI) connects the bridge ("Connect Apple
 // Reminders": the link over IPC openURL, the code compared, [Yes]), pairs section X through C
 // (SectionPairings), asks for its preview and turns it on with the preview's previewId and
-// planHash (SectionDriver); the host applies it and the binding is on, nothing pending. (The
-// section reads "Finishing…", not "Up to date": see the end of the test.)
+// planHash (SectionDriver); the host applies it and the binding is on, nothing pending. After the
+// host's first clean full pass the section reads "Up to date".
 //
 // Skipped without the reference server (live-server.ts) or without the packed host; with
 // LFCP_REQUIRE_BRIDGE=1 a missing or stale pack is an error (the CI job "l2-bridge").
@@ -225,12 +225,22 @@ it("previews a section and turns it on with its planHash: the host accepts it", 
     filter: "all",
     pending: { toApple: 0, toLfcp: 0 },
   });
-  // "Up to date" also needs the binding's lastCompleteCheckAt, which the host at this pin never
-  // publishes (its status writer's markCompleteCheck has no caller): the section reads
-  // "Finishing…". When a bridge that publishes it is pinned, this line reads "Up to date".
-  expect(binding?.lastCompleteCheckAt).toBeUndefined();
-  const line = await driver.view(C, X, { section: "Work", online: true });
-  expect(line).toEqual({ ...done, line: { kind: "finishing", text: "Finishing…" } });
+  // "Up to date": the host's first clean full pass after the turn-on records the binding's
+  // lastCompleteCheckAt in C, and the section's line reads "Up to date".
+  const upToDate = await until(
+    "the section up to date",
+    async () => {
+      await driver.sync(C, X);
+      const v = await driver.view(C, X, { section: "Work", online: true });
+      if (v.kind === "failed") throw new Error(`the section up to date: ${v.message}`);
+      return v.kind === "status" && v.line.kind === "up-to-date"
+        ? v
+        : (await sleep(250), undefined);
+    },
+    180_000,
+  );
+  expect(upToDate).toMatchObject({ kind: done.kind, line: { kind: "up-to-date" } });
+  expect((port.state() as CState).bindings?.[ref]?.lastCompleteCheckAt).toBeDefined();
 
   // SIGTERM: the host exits 0 and leaves nothing outside its state directory.
   expect(await h.stop()).toEqual({ code: 0, signal: null });
