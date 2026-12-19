@@ -478,7 +478,7 @@ export class SectionDriver {
     if (b.state === "off")
       return {
         toggle: can("resume-binding") ? "off" : "locked",
-        ...(can("resume-binding") ? {} : { why }),
+        ...(can("resume-binding") ? {} : { unchecked: true as const, why }),
         note: offNote(b.list),
         ...withNotice(),
         ...remove,
@@ -529,7 +529,10 @@ export class SectionDriver {
     const c = toHex(C);
     const a = await this.#asked(`${c}:${ref}`);
     const state = (await this.#d.control(C))?.state() as State | undefined;
-    const b = state?.bindings?.[ref];
+    const published = state?.bindings?.[ref];
+    const gone = state !== undefined && removedAndRevoked(state, ref);
+    // A§6.3: a removed, revoked generation is no binding once its notice is handled.
+    const b = gone && a.life === undefined ? undefined : published;
     const ev = (x?: Asked) => (x === undefined ? undefined : state?.events?.[x.rid]);
     const couldNot = {
       kind: "failed",

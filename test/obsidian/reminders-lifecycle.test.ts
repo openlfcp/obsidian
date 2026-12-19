@@ -202,6 +202,20 @@ describe("Off", () => {
     expect(modals).toHaveLength(0);
   });
 
+  it("Off on a bridge without resume-binding is unchecked and disabled", async () => {
+    bind({ state: "off" });
+    control.data.service = {
+      ...control.data.service,
+      protocol: { v: 1, ops: OPS.filter((o) => o !== "resume-binding") },
+    };
+    await redraw();
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(toggle().getAttribute("aria-disabled")).toBe("true");
+    toggle().click();
+    await settle();
+    expect(requests("resume-binding")).toHaveLength(0);
+  });
+
   it("a bridge without turn-off does not get it; the toggle stays", async () => {
     control.data.service = { ...control.data.service, protocol: { v: 1, ops: ["preview"] } };
     bind({});
@@ -376,6 +390,8 @@ describe("after Remove and revocation, with the last binding still Off", () => {
     toggle().click();
     await settle();
     expect(requests("preview")).toHaveLength(0);
+    expect(requests("resume-binding")).toHaveLength(0);
+    expect(requests("pair-section")).toHaveLength(1);
   });
 });
 
