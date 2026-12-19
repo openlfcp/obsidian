@@ -10,8 +10,7 @@
 // Skipped without the reference server (live-server.ts) or without the packed host; with
 // LFCP_REQUIRE_BRIDGE=1 a missing or stale pack is an error (the CI job "l2-bridge").
 
-import { type ChildProcess, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateObjectId, type ResourceId, toBase64url } from "@openlfcp/core";
@@ -19,10 +18,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { packDir, packMismatch, readLock } from "../../scripts/bridge-test-host.mjs";
 import type { SectionPanel } from "../../src/core/reminders/section-driver";
 import { newSectionTask } from "../../src/core/sections/task-fields";
+import { type Host, startHost } from "../support/bridge-host";
 import { sleep } from "../support/lfcp-env";
 import { type LiveDevices, until, LiveDevices as World } from "../support/live-devices";
 import { type LiveServer, liveSkipReason, startLiveServer } from "../support/live-server";
-import { guardChild } from "../support/reaper.mjs";
 
 vi.setConfig({ testTimeout: 480_000, hookTimeout: 60_000 });
 
@@ -48,58 +47,6 @@ afterEach(async () => {
   server = undefined;
   dir = "";
 });
-
-type Line = { readonly type?: string; readonly state?: string; readonly [k: string]: unknown };
-
-interface Host {
-  readonly lines: readonly Line[];
-  readonly stderr: () => string;
-  send(cmd: Record<string, unknown>): void;
-  /** SIGTERM; resolves with the exit. */
-  stop(): Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
-}
-
-/** The test host as a child process (bridge docs/devel/test-host.md): JSON lines on stdout. */
-function startHost(url: string, root: string): Host {
-  const state = join(root, "state");
-  const env = { ...process.env, HOME: join(root, "home"), TMPDIR: join(root, "tmp") };
-  mkdirSync(env.HOME);
-  mkdirSync(env.TMPDIR);
-  const p: ChildProcess = spawn(
-    process.execPath,
-    [join(PACK, "bridge-test-host.mjs"), "--server", url, "--state", state, "--gate", "certified"],
-    { env, stdio: ["pipe", "pipe", "pipe"] },
-  );
-  const release = guardChild(p, [root]);
-  const lines: Line[] = [];
-  let err = "";
-  let rest = "";
-  p.stdout?.setEncoding("utf8");
-  p.stdout?.on("data", (d: string) => {
-    rest += d;
-    const parts = rest.split("\n");
-    rest = parts.pop() ?? "";
-    for (const l of parts) if (l !== "") lines.push(JSON.parse(l) as Line);
-  });
-  p.stderr?.setEncoding("utf8");
-  p.stderr?.on("data", (d: string) => {
-    err += d;
-  });
-  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((ok) =>
-    p.once("exit", (code, signal) => ok({ code, signal })),
-  );
-  return {
-    lines,
-    stderr: () => err,
-    send: (cmd) => p.stdin?.write(`${JSON.stringify({ v: 1, ...cmd })}\n`),
-    async stop() {
-      if (p.exitCode === null && p.signalCode === null) p.kill("SIGTERM");
-      const out = await exited;
-      release();
-      return out;
-    },
-  };
-}
 
 it("previews a section and turns it on with its planHash: the host accepts it", async (ctx) => {
   if (skip !== null) ctx.skip(`bridge L2: ${skip}`);
