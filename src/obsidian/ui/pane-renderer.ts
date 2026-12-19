@@ -79,6 +79,8 @@ export interface PaneHandlers {
   readonly hideHint?: (id: HintId) => void;
   /** "Show tips again" chosen; absent: not offered. */
   readonly showHints?: () => void;
+  /** Draws the section's "Show in Reminders" row into the card (MVP 0.6 U П2); absent: none. */
+  readonly reminders?: (card: HTMLElement) => void;
 }
 
 /** The attribute that names a focusable control across redraws. */
@@ -247,6 +249,8 @@ function drawCard(root: HTMLElement, model: PaneModel, h: PaneHandlers): void {
     const p = section(c, "openlfcp-pane-preview", "What is shared");
     for (const line of model.preview) el(p, "div", "openlfcp-pane-line", line);
   }
+
+  h.reminders?.(c);
 
   const actions = el(c, "div", "openlfcp-pane-card-actions");
   const primary = el(actions, "div", "openlfcp-pane-primary");

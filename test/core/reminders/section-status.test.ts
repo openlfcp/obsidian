@@ -9,6 +9,7 @@ import {
   HEARD_MS,
   nowSyncsCard,
   previewView,
+  rosterMac,
   type StatusFacts,
   statusLine,
 } from "../../../src/core/reminders/section-status";
@@ -257,5 +258,15 @@ describe("the other П2 texts", () => {
       text: "“Work” now syncs to “LFCP · Work 2”. The old list “LFCP · Work” no longer updates. When you don't need it, delete it in Reminders (open Reminders → right-click “LFCP · Work” → Delete). Until then its alarms still fire.",
       activeList: "Active list: LFCP · Work 2",
     });
+  });
+});
+
+describe("rosterMac", () => {
+  it("reads the Mac out of C's roster name (A§3.5a)", () => {
+    expect(rosterMac("Reminders bridge · MacBook Air (needs Shared Tasks 0.8)")).toBe(
+      "MacBook Air",
+    );
+    expect(rosterMac("Reminders bridge · Studio")).toBe("Studio");
+    expect(rosterMac("Reminders bridge · ")).toBeUndefined();
   });
 });

@@ -125,6 +125,15 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** The Mac's name as the person reads it. */
 export const macName = (s?: ControlService) => s?.label ?? "your Mac";
 
+/** The Mac in C's roster name, "Reminders bridge · MacBook Air (needs Shared Tasks 0.8)" (A§3.5a). */
+export function rosterMac(name: string): string | undefined {
+  const mac = name
+    .replace(/^Reminders bridge · /, "")
+    .replace(/ \(needs [^)]*\)$/, "")
+    .trim();
+  return mac === "" ? undefined : mac;
+}
+
 /** The uncertified macOS wording (U П2, П4): "newer" unless C says it is outside the checks. */
 export function uncertified(s: ControlService | undefined): {
   readonly line: string;

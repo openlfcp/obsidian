@@ -676,3 +676,42 @@
   color: var(--text-warning);
   font-size: var(--font-ui-smaller);
 }
+
+/* MVP 0.6 U П2: "Show in Reminders" in the section card, and its preview. */
+.openlfcp-reminders {
+  margin-top: var(--size-4-2);
+  font-size: var(--font-ui-small);
+}
+
+.openlfcp-reminders-toggle::before {
+  content: "☐ ";
+}
+
+.openlfcp-reminders-toggle[aria-checked="true"]::before {
+  content: "☑ ";
+}
+
+.openlfcp-reminders-toggle[aria-checked="mixed"]::before {
+  content: "◉ ";
+}
+
+.openlfcp-reminders-toggle[aria-disabled="true"] {
+  cursor: default;
+}
+
+.openlfcp-reminders-status {
+  color: var(--text-muted);
+}
+
+.openlfcp-reminders-card,
+.openlfcp-reminders-failed {
+  margin-top: var(--size-4-2);
+  padding: var(--size-4-2);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+}
+
+.openlfcp-reminders-preview .is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

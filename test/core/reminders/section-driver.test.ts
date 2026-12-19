@@ -424,3 +424,17 @@ it("shows the now-syncs card for each move, keeping the Active list line after d
   await move("LFCP · Work", "LFCP · Work 2", "p2");
   await move("LFCP · Work 2", "LFCP · Work 3", "p3");
 });
+
+it("Cancel in the preview shows the section off again and asks nothing more", async () => {
+  const w = setup();
+  await w.driver.toggle(C, X);
+  const [rid] = w.first("preview");
+  w.show(PREVIEW);
+  w.event(rid, "applied");
+  expect((await w.view()).kind).toBe("preview");
+  await w.driver.cancel(C, X);
+  expect(await w.view()).toEqual({ kind: "off" });
+  await w.driver.sync(C, X);
+  expect(w.requests("preview")).toHaveLength(1);
+  expect(w.requests("turn-on")).toHaveLength(0);
+});

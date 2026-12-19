@@ -76,7 +76,7 @@ import {
   type Signer,
   validateControlChain,
 } from "@openlfcp/wire";
-import { SERVICE_CONTROL_PROFILE_ID } from "../collab/profiles";
+import { classifyProfile, SERVICE_CONTROL_PROFILE_ID } from "../collab/profiles";
 import {
   CollabError,
   type Collaboration,
@@ -1006,6 +1006,8 @@ export class DeviceService {
 
   /** Roster names of the control Resources C (hex), as #openControls last read them. */
   readonly #controlNames = new Map<string, string>();
+  /** A§3.5a: each C (hex) of a newer service-control profile, with its roster name. */
+  readonly #newerControls = new Map<string, string | undefined>();
 
   /**
    * SERVICE-CONTROL-PROFILE-01 §7.4 (svc-1 R5): every control Resource C of
@@ -1025,6 +1027,10 @@ export class DeviceService {
     if (roster === null) return;
     const c = this.#context();
     for (const [hex, entry] of roster) {
+      const p = classifyProfile(entry.profile);
+      if (p.kind === "newer" && p.family === "service-control")
+        this.#newerControls.set(hex, entry.name);
+      else this.#newerControls.delete(hex);
       if (entry.profile !== SERVICE_CONTROL_PROFILE_ID) continue;
       if (entry.name !== undefined) this.#controlNames.set(hex, entry.name);
       const C = fromHex(hex) as ResourceId;
@@ -1049,6 +1055,21 @@ export class DeviceService {
         channel?.close();
       }
     }
+  }
+
+  /**
+   * A§3.5a: whether this version interprets C (hex), from the roster only; with
+   * C's roster name when it does not ("Reminders bridge · <Mac> …").
+   */
+  async controlProfile(c: string): Promise<{ readonly known: boolean; readonly name?: string }> {
+    if (
+      !this.#newerControls.has(c) &&
+      this.#runtime().controlPort?.(fromHex(c) as ResourceId) === undefined
+    )
+      await this.#openControls(this.#flow()).catch(() => undefined);
+    if (!this.#newerControls.has(c)) return { known: true };
+    const name = this.#newerControls.get(c);
+    return name === undefined ? { known: false } : { known: false, name };
   }
 
   /** C's port (hex) for Disconnect and a conflict's removal (E-024); undefined when not open here. */

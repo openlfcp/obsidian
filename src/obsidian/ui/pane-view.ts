@@ -53,6 +53,7 @@ import type { ActionId } from "../../core/actions/catalog";
 import type { ActionRequest } from "../../core/actions/dispatcher";
 import type { HintId } from "../../core/pane/hints";
 import { type PaneModel, paneActions } from "../../core/pane/model";
+import type { RemindersTarget } from "../section-reminders";
 import { obsidianChrome } from "./pane-chrome";
 import { renderPane } from "./pane-renderer";
 
@@ -90,6 +91,8 @@ export interface PaneSnapshot {
   readonly pinned: number | null;
   /** The join flow this drawing shows (its generation), or null (LFCP-03-015). */
   readonly join?: number | null;
+  /** The shared section the card is about, for its "Show in Reminders" row (MVP 0.6 U П2). */
+  readonly section?: RemindersTarget | null;
 }
 
 /** The pane's join field and the join flow's way out (LFCP-03-015). */
@@ -120,6 +123,8 @@ export interface PaneHostPort {
   readonly join?: PaneJoinPort;
   /** The tips' port; absent: tips show without "Hide tip" and "Show tips again". */
   readonly hints?: PaneHintsPort;
+  /** The section's "Show in Reminders" row (MVP 0.6 U П2); absent: not drawn. */
+  readonly reminders?: { draw(card: HTMLElement, section: RemindersTarget): void };
 }
 
 /** After a draw, further changes are coalesced over this many milliseconds (a caret event is not a redraw). */
@@ -259,6 +264,8 @@ export class SharedTasksView extends ItemView {
     const join = this.port.join;
     const joinGeneration = drawn.join ?? null;
     const hints = this.port.hints;
+    const reminders = this.port.reminders;
+    const section = drawn.section ?? null;
     const run = (id: ActionId) => this.#click(generation, drawn, id);
     renderPane(root, drawn.model, {
       action: run,
@@ -283,6 +290,9 @@ export class SharedTasksView extends ItemView {
       },
       chosen: this.#chosen,
       problem: (problemId) => this.#clickProblem(generation, drawn, problemId),
+      ...(reminders === undefined || section === null
+        ? {}
+        : { reminders: (card: HTMLElement) => reminders.draw(card, section) }),
       ...(hints === undefined
         ? {}
         : {
