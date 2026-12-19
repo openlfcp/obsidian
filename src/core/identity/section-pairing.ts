@@ -142,6 +142,38 @@ const FINAL_EVENTS: ReadonlySet<string> = new Set([
   "cancelled",
 ]);
 
+/**
+ * A§6.3: the binding's published generation is one C.lifecycle names for removal and every
+ * approval of the section is revoked: that installation is gone, whatever its last published
+ * binding state (a removal leaves `off` behind) or old `ready` says. A replacement pairing
+ * publishes a newer generation and is not matched.
+ */
+export function removedAndRevoked(
+  state: ServiceControlStateView & { bindings?: object },
+  ref: string,
+): boolean {
+  const l = state.lifecycle;
+  if (l?.op !== "remove" || !Array.isArray(l.bindings)) return false;
+  const b = (state.bindings ?? {}) as Record<string, { generation?: number | bigint } | undefined>;
+  const generation = b[ref]?.generation;
+  if (generation === undefined) return false;
+  const named = (l.bindings as unknown[]).some((x) => {
+    if (x === null || typeof x !== "object") return false;
+    const e = x as { binding?: unknown; generation?: unknown };
+    return (
+      e.binding === ref &&
+      (typeof e.generation === "number" || typeof e.generation === "bigint") &&
+      BigInt(e.generation) === BigInt(generation)
+    );
+  });
+  return (
+    named &&
+    !Object.values(state.approvals).some(
+      (a) => a.role === "section" && a.resource === ref && !a.revoked,
+    )
+  );
+}
+
 /** The sections C counts against the 8 (A§5.2): approved and not removed, and bound by the bridge. */
 export function connectedSections(
   state: ServiceControlStateView & { bindings?: object },
@@ -149,7 +181,10 @@ export function connectedSections(
   const out = new Set<string>();
   for (const a of Object.values(state.approvals))
     if (a.role === "section" && !a.revoked) out.add(a.resource);
-  for (const X of Object.keys(state.bindings ?? {})) out.add(X);
+  // A removed binding C still lists frees its place once its approval is revoked (A§6.3).
+  const bindings = (state.bindings ?? {}) as Record<string, { state?: string } | undefined>;
+  for (const [X, b] of Object.entries(bindings))
+    if (b?.state !== "removed" && !removedAndRevoked(state, X)) out.add(X);
   return out;
 }
 

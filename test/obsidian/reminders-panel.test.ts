@@ -79,13 +79,20 @@ function row(r: RemindersRow) {
   const calls: string[] = [];
   renderRemindersRow(asEl(root), r, {
     toggle: () => calls.push("toggle"),
+    turnOff: () => calls.push("turn-off"),
+    turnOnAgain: () => calls.push("turn-on-again"),
+    remove: () => calls.push("remove"),
+    notice: (a) => calls.push(`notice:${a}`),
     dismissCard: () => calls.push("dismiss"),
     updatePlugin: () => calls.push("update"),
   });
   return { root, calls };
 }
 const status = (f: StatusFacts) =>
-  row({ kind: "panel", panel: { kind: "status", line: statusLine(f) } });
+  row({
+    kind: "panel",
+    panel: { kind: "status", line: statusLine(f), controls: { toggle: "locked" } },
+  });
 
 describe("the Show in Reminders row", () => {
   it("off: an unchecked toggle that asks for the preview; without a bridge, connect first", () => {
@@ -159,6 +166,7 @@ describe("the Show in Reminders row", () => {
     const panel: SectionPanel = {
       kind: "status",
       line: statusLine(facts()),
+      controls: { toggle: "on" },
       activeList: card.activeList,
       card: { text: card.text },
     };
@@ -190,9 +198,16 @@ describe("the Show in Reminders row", () => {
     const root = el();
     renderRemindersRow(
       asEl(root),
-      { kind: "panel", panel: { kind: "status", line: statusLine(facts()) } },
+      {
+        kind: "panel",
+        panel: { kind: "status", line: statusLine(facts()), controls: { toggle: "on" } },
+      },
       {
         toggle: () => undefined,
+        turnOff: () => undefined,
+        turnOnAgain: () => undefined,
+        remove: () => undefined,
+        notice: () => undefined,
         dismissCard: () => undefined,
         updatePlugin: () => undefined,
         statusOnly: true,
@@ -200,6 +215,37 @@ describe("the Show in Reminders row", () => {
     );
     expect(root.findAll("button")).toEqual([]);
     expect(firstLine(root)).toBe("Up to date · checked 3 min ago");
+  });
+
+  it("mobile: a partly synced section shows no notice or action", () => {
+    const root = el();
+    renderRemindersRow(
+      asEl(root),
+      {
+        kind: "panel",
+        panel: {
+          kind: "status",
+          line: statusLine(facts()),
+          controls: {
+            toggle: "on",
+            note: "note",
+            notice: { text: "1 change couldn't be saved.", actions: ["try-again"] },
+          },
+        },
+      },
+      {
+        toggle: () => undefined,
+        turnOff: () => undefined,
+        turnOnAgain: () => undefined,
+        remove: () => undefined,
+        notice: () => undefined,
+        dismissCard: () => undefined,
+        updatePlugin: () => undefined,
+        statusOnly: true,
+      },
+    );
+    expect(root.findAll("button")).toEqual([]);
+    expect(root.textContent).not.toContain("couldn't be saved");
   });
 });
 
@@ -301,6 +347,7 @@ describe("the panel over the section driver", () => {
   let profile: { known: boolean; roster?: string };
   /** The times Update… asked for the plugin's update flow. */
   let updates: number;
+  let exported: number;
 
   beforeEach(() => {
     modals.length = 0;
@@ -312,6 +359,7 @@ describe("the panel over the section driver", () => {
     connected = C;
     profile = { known: true };
     updates = 0;
+    exported = 0;
     driver = new SectionDriver({
       pairings: {
         start: async () => ({ kind: "busy" }) as never,
@@ -332,6 +380,7 @@ describe("the panel over the section driver", () => {
       online: () => true,
       profile: async () => profile,
       updatePlugin: () => void updates++,
+      exportDiagnostics: () => void exported++,
       mobile: false,
     });
     parent = el();

@@ -6,9 +6,9 @@
 // П4 priority, top first, for the rows this module words: offline; a C whose
 // profile this plugin does not know (A§3.5a: `status` is not read); last
 // heard (heartbeatAt older than 3 h 15 min, E28); stopped; needs attention
-// and paused (worded in E-025b); macOS not certified; versions that do not
+// and paused; macOS not certified; versions that do not
 // match (A§3.5a); finishing; reconnecting; the other binding states of
-// E-025b; syncing; up to date (lastCompleteCheckAt ≤ 75 min); last checked.
+// the rest (off, needs your answer, partly synced); syncing; up to date (lastCompleteCheckAt ≤ 75 min); last checked.
 
 /** E28: "Up to date" while the last complete check is at most this old. */
 export const FRESH_MS = 75 * 60_000;
@@ -45,7 +45,32 @@ const KNOWN_STATES: ReadonlySet<string> = new Set([
   "partly-synced",
   "off",
   "removing",
+  "removed",
 ]);
+
+/** The needs-attention codes of the bridge's support runbook; another one is "Update Shared Tasks" (A§3.5a). */
+const KNOWN_ATTENTION: ReadonlySet<string> = new Set([
+  "unknown_outcome",
+  "ambiguous_match",
+  "shared_item",
+  "import_ambiguous",
+  "foreign_bridge",
+  "ownership_lost",
+  "migration",
+  "bootstrap.list.unknown",
+  "bootstrap.marker.unknown",
+  "list_missing",
+  "helper_unavailable",
+  "safe_mode",
+]);
+
+/** A needs-attention binding whose code this plugin does not know (A§3.5a). */
+export const unknownAttention = (b?: {
+  readonly needsAttention?: { readonly code?: string } | null;
+}) => {
+  const code = b?.needsAttention?.code;
+  return code !== undefined && !KNOWN_ATTENTION.has(code);
+};
 
 export interface ControlService {
   readonly label?: string;
@@ -69,12 +94,16 @@ export interface ControlPreview {
 
 export interface ControlBinding {
   readonly state?: string;
+  /** The binding's generation: a binding-scoped request names it (SERVICE-CONTROL-PROFILE-01 §6.1). */
+  readonly generation?: number;
   readonly list?: string;
   readonly lastCompleteCheckAt?: string;
   readonly pending?: { readonly toApple?: number; readonly toLfcp?: number };
   readonly refused?: number;
   readonly unconfirmed?: number;
-  readonly needsAttention?: { readonly code?: string };
+  readonly needsAttention?: { readonly code?: string } | null;
+  /** The phase of an open Turn off or Remove (A§6.3); null once it ended. */
+  readonly lifecycle?: { readonly op?: string; readonly phase?: string } | null;
   readonly preview?: ControlPreview;
 }
 
@@ -104,8 +133,11 @@ export type StatusKind =
   | "update-bridge"
   | "finishing"
   | "reconnecting"
-  /** A binding state worded by E-025b (needs-answer, needs-attention, partly-synced, off, paused). */
-  | "later"
+  | "needs-attention"
+  | "paused"
+  | "off"
+  | "needs-answer"
+  | "partly-synced"
   | "syncing"
   | "up-to-date"
   | "last-checked"
@@ -113,10 +145,8 @@ export type StatusKind =
 
 export interface StatusLine {
   readonly kind: StatusKind;
-  /** The row after "Reminders · " (empty for "later" and "none"). */
+  /** The row after "Reminders · " (empty for "none"). */
   readonly text: string;
-  /** For "later": the binding's (or bridge's) state. */
-  readonly state?: string;
 }
 
 const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
@@ -166,10 +196,15 @@ const ago = (ms: number) => {
   return min < 60 ? `${min} min ago` : `${Math.floor(min / 60)} h ago`;
 };
 
+/** Changes refused or not confirmed (A§3.2 `refused`, `unconfirmed`). */
+export const unsaved = (b?: ControlBinding) => (b?.refused ?? 0) + (b?.unconfirmed ?? 0);
+
+const partlySyncedText = (n: number) =>
+  n > 0 ? `Partly synced — ${plural(n, "change")} couldn't be saved` : "Partly synced";
+
 /** The П4 row of a section, the first condition that holds. */
 export function statusLine(f: StatusFacts): StatusLine {
-  const line = (kind: StatusKind, text = "", state?: string): StatusLine =>
-    state === undefined ? { kind, text } : { kind, text, state };
+  const line = (kind: StatusKind, text = ""): StatusLine => ({ kind, text });
   if (!f.online) return line("offline", "You're offline — status may be out of date");
   if (!f.profileKnown)
     return line(
@@ -189,8 +224,11 @@ export function statusLine(f: StatusFacts): StatusLine {
     return line("stopped", `Stopped — open LFCP Bridge on ${macName(f.service)}`);
   const b = f.binding;
   const state = b?.state;
-  if (state === "needs-attention" || bridge === "paused")
-    return line("later", "", bridge === "paused" ? "paused" : state);
+  if (state === "needs-attention")
+    return unknownAttention(b)
+      ? line("update-plugin", UPDATE_PLUGIN)
+      : line("needs-attention", "Needs attention");
+  if (bridge === "paused") return line("paused", `Paused on ${macName(f.service)}`);
   const cert = f.service?.cert?.state;
   if (cert !== undefined && cert !== "certified")
     return line("uncertified", uncertified(f.service).line);
@@ -199,12 +237,19 @@ export function statusLine(f: StatusFacts): StatusLine {
   const ops = f.service?.protocol?.ops ?? [];
   if ((f.needs ?? []).some((op) => !ops.includes(op)))
     return line("update-bridge", `Update LFCP Bridge on ${macName(f.service)}`);
-  if (state === "connecting" || state === "turning-on" || state === "removing")
+  if (
+    state === "connecting" ||
+    state === "turning-on" ||
+    state === "removing" ||
+    b?.lifecycle?.op === "remove"
+  )
     return line("finishing", "Finishing…");
+  if (state === "off") return line("off", "Off");
   if (bridge === "reconnecting") return line("reconnecting", "Reconnecting to Reminders…");
-  if (state !== "on")
-    return state === undefined || state === "preview" ? line("none") : line("later", "", state);
-  if ((b?.refused ?? 0) > 0 || (b?.unconfirmed ?? 0) > 0) return line("later", "", "partly-synced");
+  if (state === "needs-answer") return line("needs-answer", "Needs your answer");
+  if (state === "partly-synced") return line("partly-synced", partlySyncedText(unsaved(b)));
+  if (state !== "on") return line("none");
+  if (unsaved(b) > 0) return line("partly-synced", partlySyncedText(unsaved(b)));
   const pending = (b?.pending?.toApple ?? 0) + (b?.pending?.toLfcp ?? 0);
   if (pending > 0) return line("syncing", `Syncing… · ${plural(pending, "change")}`);
   const checked = Date.parse(b?.lastCompleteCheckAt ?? "");
