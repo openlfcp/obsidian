@@ -19,6 +19,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadControlChain } from "@openlfcp/client";
 import type { ResourceId } from "@openlfcp/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { packDir, packMismatch, readLock } from "../../scripts/bridge-test-host.mjs";
@@ -112,7 +113,26 @@ it("two answers give one applied; a stale answer gives a new question", async (c
       const m = await mac.service.upkeep(true);
       const keys = await mac.service.resendKeys(phone.me, "Phone");
       const u = await phone.service.upkeep(true);
-      last = JSON.stringify({ mac: m.issues, keys, own: u.issues });
+      const chainOf = async (who: LiveInstallation) => {
+        const st = who.runtime.storage;
+        const ch = st === null ? undefined : await loadControlChain(st, C);
+        return ch?.kind === "linear"
+          ? {
+              seq: String(ch.state.seq),
+              devices: [...ch.state.devices.keys()].length,
+              has: ch.state.devices.has(phone.me),
+            }
+          : (ch?.kind ?? "none");
+      };
+      last = JSON.stringify({
+        mac: m.issues,
+        keys,
+        own: u.issues,
+        macChain: await chainOf(mac),
+        phoneChain: await chainOf(phone),
+        roster: (await phone.service.identity?.()) !== undefined,
+        macDeks: await mac.runtime.storage?.outbound.list(C).then((l) => l.length),
+      });
       if (phone.runtime.controlPort?.(C) !== undefined) return true;
       return await sleep(1000), false;
     },
