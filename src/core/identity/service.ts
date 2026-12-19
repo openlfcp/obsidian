@@ -86,6 +86,7 @@ import {
   type InviteProfile,
 } from "../collab/service";
 import type { CollaborationContext, RegistryEntry } from "../lfcp/runtime";
+import { SectionDriver } from "../reminders/section-driver";
 import type { BridgeControl } from "./bridge-devices";
 import { BridgeRevocations } from "./bridge-revocation";
 import { firstPairingWarning, type PairingWarning, pairingSections } from "./compat";
@@ -1905,6 +1906,20 @@ export class DeviceService {
       client: { app, protocol: 1 },
     });
     return this.#sectionPairings;
+  }
+
+  #sectionDriver: SectionDriver | null = null;
+
+  /** A section's "Show in Reminders": pairing, preview and Turn on through C (A§6.1, E-025a). */
+  sectionDriver(app = "Shared Tasks"): SectionDriver {
+    this.#sectionDriver ??= new SectionDriver({
+      pairings: this.sectionPairings(app),
+      control: (C) => this.#controlPortOf(C),
+      localState: () => this.#runtime().localState,
+      now: () => this.#flow().now(),
+      client: { app, protocol: 1 },
+    });
+    return this.#sectionDriver;
   }
 
   /**
