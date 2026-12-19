@@ -87,6 +87,7 @@ import {
 } from "../collab/service";
 import type { CollaborationContext, RegistryEntry } from "../lfcp/runtime";
 import { SectionDriver } from "../reminders/section-driver";
+import { SectionQuestions } from "../reminders/section-questions";
 import type { BridgeControl } from "./bridge-devices";
 import { BridgeRevocations } from "./bridge-revocation";
 import { firstPairingWarning, type PairingWarning, pairingSections } from "./compat";
@@ -1941,6 +1942,18 @@ export class DeviceService {
       client: { app, protocol: 1 },
     });
     return this.#sectionDriver;
+  }
+
+  #sectionQuestions: SectionQuestions | null = null;
+
+  /** A section's questions and answers through C (A§3.4, A§7.2, E-026). */
+  sectionQuestions(): SectionQuestions {
+    this.#sectionQuestions ??= new SectionQuestions({
+      control: (C) => this.#controlPortOf(C),
+      localState: () => this.#runtime().localState,
+      now: () => this.#flow().now(),
+    });
+    return this.#sectionQuestions;
   }
 
   /**

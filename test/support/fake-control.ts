@@ -14,14 +14,16 @@ import {
 } from "@openlfcp/client";
 import type { PrincipalId, ResourceId } from "@openlfcp/core";
 
-type Container = "approvals" | "pairing" | "requests" | "cancels";
+type Container = "approvals" | "pairing" | "requests" | "cancels" | "answers";
 
 export interface FakeControlState {
   approvals: Record<string, Record<string, unknown> & { revoked: boolean }>;
   requests: Record<string, { op: string; binding?: string; args: Record<string, unknown> }>;
   pairing: Record<string, { descriptor: string; principal: string; fp: string }>;
   cancels: Record<string, { reason: string }>;
-  events: Record<string, { state: string }>;
+  events: Record<string, { state: string; code?: string; detail?: string }>;
+  questions: Record<string, Record<string, unknown>>;
+  answers: Record<string, { qid: string; snapshotHash: string; choice: string; at: string }>;
   bindings: Record<string, unknown>;
   service?: Record<string, unknown>;
   status?: Record<string, unknown>;
@@ -35,6 +37,8 @@ export class FakeControl implements ServiceControlPort {
     pairing: {},
     cancels: {},
     events: {},
+    questions: {},
+    answers: {},
     bindings: {},
   };
   readonly creators = new Map<string, ServiceControlCreator[]>();
@@ -79,13 +83,14 @@ export class FakeControl implements ServiceControlPort {
 
   /** Sets an entry as another writer (the bridge as `service`, or a forger). */
   put(
-    container: Container | "events",
+    container: Container | "events" | "questions",
     key: string,
     value: never,
     by: { signer: PrincipalId; writerClass: ServiceControlWriterClass },
   ): void {
     (this.data[container] as Record<string, unknown>)[key] = value;
-    if (container !== "events") this.creators.set(`${container}/${key}`, [by]);
+    if (container !== "events" && container !== "questions")
+      this.creators.set(`${container}/${key}`, [by]);
   }
 
   /**
@@ -120,6 +125,10 @@ export class FakeControl implements ServiceControlPort {
         const rid = String(i.rid);
         if (this.data.requests[rid] !== undefined) return { kind: "rejected", code: "ONCE" };
         this.put("requests", rid, i.request as never, by);
+      } else if (i.intent === "answer.create") {
+        const aid = String(i.aid);
+        if (this.data.answers[aid] !== undefined) return { kind: "rejected", code: "ONCE" };
+        this.put("answers", aid, i.answer as never, by);
       } else if (i.intent === "cancel.create") {
         this.put("cancels", String(i.rid), i.cancel as never, by);
       } else if (i.intent === "approval.revoke") {
