@@ -16,7 +16,7 @@
 // decoration, never in the text.
 
 import { EditorView } from "@codemirror/view";
-import { fromBase64url, type ResourceId, toBase64url, toHex } from "@openlfcp/core";
+import { fromBase64url, fromHex, type ResourceId, toBase64url, toHex } from "@openlfcp/core";
 import { PROFILE_ID as TASKS_PROFILE_ID } from "@openlfcp/shared-objects";
 import {
   apiVersion,
@@ -77,6 +77,7 @@ import { LiveRegion } from "./live-region";
 import { CONNECT_TICK_MS, RemindersConnect } from "./reminders-connect";
 import { filterUiFromCopy } from "./section-clipboard";
 import { sectionPresentationExtension, setShowMetadata } from "./section-presentation";
+import { remindersTarget, SectionReminders } from "./section-reminders";
 import { captureEditor, editorMode } from "./section-target";
 import { SectionsHost } from "./sections-host";
 import { OpenLfcpSettingTab } from "./settings-tab";
@@ -501,6 +502,7 @@ export default class OpenLfcpPlugin extends Plugin {
         submit: (link, name) => void this.#joins?.submit(link, name),
         dismiss: (generation) => void this.#joins?.dismiss(generation),
       },
+      reminders: { draw: (card, section) => this.sectionReminders.draw(card, section) },
       // LFCP-03-021: hidden tips live in this vault's settings (data.json), nowhere else.
       hints: {
         hide: (id) => this.#saveHints(hideHint(this.settings.dismissedHints, id)),
@@ -678,6 +680,7 @@ export default class OpenLfcpPlugin extends Plugin {
       problemRequest: drawing.problemRequest,
       pinned: drawing.pinned,
       join: flow?.kind === "join" ? (flow.generation ?? null) : null,
+      section: remindersTarget(drawing.facts.section),
     };
   }
 
@@ -1498,6 +1501,24 @@ export default class OpenLfcpPlugin extends Plugin {
     },
   });
 
+  /** "Show in Reminders" of the section the pane is about (U П2, П4; E-025a). */
+  readonly sectionReminders = new SectionReminders({
+    app: () => this.app,
+    driver: () =>
+      this.runtime?.status.kind === "ready"
+        ? (this.deviceService()?.sectionDriver() ?? null)
+        : null,
+    // The bridge connected here (U П1 "connected"); disconnected since: none.
+    control: () => {
+      const c = this.reminders.control();
+      return this.reminders.view().state === "ready" && c !== undefined
+        ? (fromHex(c) as ResourceId)
+        : null;
+    },
+    online: () => navigator.onLine,
+    mobile: Platform.isMobile,
+  });
+
   /** The attempt's first step at once when ready (after a restart too), then every few seconds. */
   #watchConnect(): void {
     const step = () => {
@@ -1508,6 +1529,8 @@ export default class OpenLfcpPlugin extends Plugin {
           ?.sectionPairings()
           .tick()
           .catch(() => undefined);
+        // U П2 (E-025a): the requests of the section the pane shows, and its status line.
+        void this.sectionReminders.tick().catch(() => undefined);
         // A§5.3 (b), A§6.3: lifecycle of each bridge's C, and Disconnects under way (E-024).
         void this.deviceService()
           ?.bridgeRevocations()

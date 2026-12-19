@@ -155,6 +155,22 @@ describe("pane renderer on the UX fixtures", () => {
     expect(text()).toContain("<img src=x onerror=alert(1)>");
   });
 
+  it("draws the host's Reminders row in the card, above its actions (MVP 0.6 U П2)", () => {
+    const drawn: HTMLElement[] = [];
+    renderPane(root, modelOf("healthy-can-invite"), {
+      chrome,
+      action: () => undefined,
+      reminders: (card) => {
+        drawn.push(card);
+        card.createDiv({ cls: "openlfcp-reminders", text: "Show in Reminders" });
+      },
+    });
+    const card = root.querySelector(".openlfcp-pane-card");
+    expect(drawn).toEqual([card]);
+    const row = card?.querySelector(".openlfcp-reminders");
+    expect(row?.nextElementSibling?.classList.contains("openlfcp-pane-card-actions")).toBe(true);
+  });
+
   it("a disabled action does nothing when clicked; one the card does not draw is in the menu", () => {
     const s = doc.states.find((x) => x.id === "offline-queued");
     if (s === undefined) throw new Error("fixture missing");
