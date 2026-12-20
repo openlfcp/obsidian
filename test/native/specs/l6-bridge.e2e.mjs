@@ -30,7 +30,7 @@ const row = () =>
       const d = app.plugins.plugins["shared-tasks"].deviceService().sectionDriver();
       await d.sync(bytes(C), bytes(X));
       const v = await d.view(bytes(C), bytes(X), { section: title, online: true });
-      return { kind: v.kind, line: v.line?.kind, toggle: v.controls?.toggle, notice: v.controls?.notice?.text, message: v.message, added: v.view?.added, turnOn: v.view?.turnOn };
+      return { kind: v.kind, line: v.line?.kind, toggle: v.controls?.toggle, notice: v.controls?.notice?.text, message: v.message, added: v.view?.added, turnOn: v.view?.turnOn, blocked: v.view?.blocked };
     },
     C,
     X,
@@ -166,11 +166,15 @@ describe("the plugin candidate against the installed bridge", () => {
     // "All tasks": the default filter leaves out unassigned tasks without a due date.
     const started = await drive("toggle", "all");
     if (started?.kind !== "started") throw new Error(`toggle: ${JSON.stringify(started)}`);
-    const shown = await until("the preview", async () => {
+    let last;
+    const shown = await until("the preview with Turn on offered", async () => {
       const r = await row();
       if (r.kind === "failed") throw new Error(r.message);
+      last = r;
       return r.kind === "preview" && r.turnOn === true ? r : null;
-    }, 180_000);
+    }, 180_000).catch((e) => {
+      throw new Error(`${e.message}; last: ${JSON.stringify(last)}`);
+    });
     return `preview: ${shown.added}`;
   });
 
