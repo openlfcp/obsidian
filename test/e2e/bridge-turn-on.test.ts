@@ -80,6 +80,10 @@ it("previews a section and turns it on with its planHash: the host accepts it", 
   );
   expect(ready).toMatchObject({ server: server.url, gate: "certified" });
 
+  // A tick before the bridge is connected (the plugin ticks from its start): its C is not in the
+  // roster yet, and the later ticks must still find it (svc-31).
+  await mac.service.bridgeRevocations().tick();
+
   // "Connect Apple Reminders": the link to the app over IPC, the code compared, [Yes].
   const connect = mac.service.connector();
   const attempt = await connect.start("Vault", "MacBook Air");

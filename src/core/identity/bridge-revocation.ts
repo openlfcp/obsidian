@@ -136,7 +136,6 @@ const FINAL = new Set(["applied", "failed", "rejected", "stale", "cancelled"]);
 export class BridgeRevocations {
   readonly #d: BridgeRevocationDeps;
   #queue: Promise<unknown> = Promise.resolve();
-  #probe: string[] = [];
 
   constructor(deps: BridgeRevocationDeps) {
     this.#d = deps;
@@ -173,22 +172,13 @@ export class BridgeRevocations {
   tick(): Promise<void> {
     return this.#serial(async () => {
       const ports = await this.#d.controls();
-      this.#probe = [`ports=${ports.length}`];
       for (const port of ports) await this.#step(port);
-      if (
-        typeof window !== "undefined" &&
-        (window as unknown as { app?: { plugins?: unknown } }).app?.plugins !== undefined
-      )
-        throw new Error(`PROBE ${this.#probe.join(" | ")}`);
     });
   }
 
   async #step(port: ServiceControlPort): Promise<void> {
     const c = toHex(port.resource);
     const journaled = await this.#finishJournal(port);
-    this.#probe.push(
-      `journal=${typeof journaled === "string" ? journaled : "msg"} conflict=${baseConflict(port)}`,
-    );
     // A§3.1: in a conflict, nothing written by a service is acted on.
     if (journaled === "done" && !baseConflict(port))
       await this.#revokeAll(port, { kind: "lifecycle" });
@@ -340,9 +330,6 @@ export class BridgeRevocations {
     if (journaled !== "done") return typeof journaled === "string" ? null : journaled.message;
     const I = await this.#d.identity();
     const state = port.state();
-    this.#probe.push(
-      `I=${I === null ? "null" : "ok"} state=${state === undefined ? "undef" : "ok"} life=${JSON.stringify((state as { lifecycle?: unknown } | undefined)?.lifecycle)}`,
-    );
     if (I === null || state === undefined) return null;
     const causes: ControlRevocationCause[] =
       cause.kind === "everything"
@@ -370,15 +357,9 @@ export class BridgeRevocations {
         });
     }
     await this.#noteRefusals(toHex(port.resource), refused);
-    this.#probe.push(
-      `targets=${targets.length} refused=${JSON.stringify(refused.map((r) => [r.ref, r.reason]))}`,
-    );
     const order = [...targets].sort((a, b) => Number(isBase(state, a)) - Number(isBase(state, b)));
     const journal = await this.#all<Revocation>(REVOCATIONS_KEY);
     for (const P of order) {
-      this.#probe.push(
-        `P=${principalRefOf(P)} journaled=${journal[toHex(P)] !== undefined} revokedC=${state.approvals[principalRefOf(P)]?.revoked} revokedI=${revocationOf(I.state, I.root, P) !== undefined}`,
-      );
       if (journal[toHex(P)] !== undefined) continue;
       // Already revoked, in C or in I: never a new record under its `<ref>:revoke` key.
       if (
