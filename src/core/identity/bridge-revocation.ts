@@ -27,6 +27,11 @@ import { uuid7 } from "./section-pairing";
 
 /** Local state: revocations under way, by Principal (hex). */
 export const REVOCATIONS_KEY = "reminders-revocations";
+/**
+ * Local state: approvals of a C that a cause named and the SDK refused to revoke (§7.2), by
+ * `<c>:<ref>`, with the reason: what a stuck "Finishing removal" is diagnosed from.
+ */
+export const REFUSALS_KEY = "reminders-revocation-refusals";
 /** Local state: Disconnects under way, by C (hex). */
 export const DISCONNECTS_KEY = "reminders-disconnects";
 /** How long Disconnect waits for the bridge to remove its sections before offering "Disconnect anyway". */
@@ -44,6 +49,15 @@ interface Revocation {
   readonly revoked?: true;
   /** Stopped: the server refused it (said, not repeated). */
   readonly message?: string;
+}
+
+/** One approval a cause named and §7.2 refused (REFUSALS_KEY). */
+export interface RevocationRefusal {
+  readonly c: string;
+  readonly ref: string;
+  readonly reason: string;
+  /** The cause: `lifecycle`, or the human's choice. */
+  readonly cause: string;
 }
 
 export type DisconnectState =
@@ -325,11 +339,24 @@ export class BridgeRevocations {
           }))
         : [cause];
     const targets: PrincipalId[] = [];
-    for (const k of causes)
-      targets.push(
-        ...controlRevocationTargets({ root: I.root, identity: I.state, control: port, cause: k })
-          .targets,
-      );
+    const refused: RevocationRefusal[] = [];
+    for (const k of causes) {
+      const r = controlRevocationTargets({
+        root: I.root,
+        identity: I.state,
+        control: port,
+        cause: k,
+      });
+      targets.push(...r.targets);
+      for (const f of r.refused)
+        refused.push({
+          c: toHex(port.resource),
+          ref: f.principal,
+          reason: f.reason,
+          cause: k.kind,
+        });
+    }
+    await this.#noteRefusals(toHex(port.resource), refused);
     const order = [...targets].sort((a, b) => Number(isBase(state, a)) - Number(isBase(state, b)));
     const journal = await this.#all<Revocation>(REVOCATIONS_KEY);
     for (const P of order) {
@@ -352,6 +379,38 @@ export class BridgeRevocations {
       if (out !== "done") return typeof out === "string" ? null : out.message;
     }
     return null;
+  }
+
+  /**
+   * The refusals of the last pass over C, kept (and logged once each) so that a revocation
+   * that never starts can be told from one not asked for.
+   */
+  async #noteRefusals(c: string, refused: readonly RevocationRefusal[]): Promise<void> {
+    const before = await this.#all<RevocationRefusal>(REFUSALS_KEY);
+    const key = (r: RevocationRefusal) => `${r.c}:${r.ref}`;
+    const same =
+      Object.values(before).filter((r) => r.c === c).length === refused.length &&
+      refused.every(
+        (r) => before[key(r)]?.reason === r.reason && before[key(r)]?.cause === r.cause,
+      );
+    if (same) return;
+    for (const r of refused)
+      if (before[key(r)]?.reason !== r.reason)
+        console.warn(`LFCP revocation refused (${r.cause}) for ${r.ref} of ${c}: ${r.reason}`);
+    await this.#d.localState().update(REFUSALS_KEY, (all) => {
+      const next = Object.fromEntries(
+        Object.entries((all ?? {}) as Record<string, RevocationRefusal>).filter(
+          ([, r]) => r.c !== c,
+        ),
+      );
+      for (const r of refused) next[key(r)] = r;
+      return next;
+    });
+  }
+
+  /** The refusals of the last pass over C (hex), if any. */
+  async refusals(c: string): Promise<RevocationRefusal[]> {
+    return Object.values(await this.#all<RevocationRefusal>(REFUSALS_KEY)).filter((r) => r.c === c);
   }
 
   /**

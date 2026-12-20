@@ -19,6 +19,7 @@ import {
   baseConflict,
   DISCONNECT_WAIT_MS,
   NOT_MANAGING,
+  REFUSALS_KEY,
   REVOCATIONS_KEY,
 } from "../../../src/core/identity/bridge-revocation";
 import { SDK_IDENTITY_FLOWS } from "../../../src/core/identity/flows";
@@ -401,11 +402,18 @@ it("r1-6: a kind-1 installation of another root, otherwise approved, is never re
     return { ...s, devices } as ControlState;
   };
   lifecycle(w.control, w.X, generation);
-  await revocationsOf(w.a, [w.control], SDK_IDENTITY_FLOWS, foreignRoot).tick();
+  const refusing = revocationsOf(w.a, [w.control], SDK_IDENTITY_FLOWS, foreignRoot);
+  await refusing.tick();
   expect(revokedInI(w.I)).toEqual([]);
-  // The same, with its own root: revoked (the fixture is otherwise lawful).
+  // The refusal is journaled with its reason, so a stuck "Finishing removal" can be diagnosed.
+  const refusals = await refusing.refusals(toHex(w.control.resource));
+  expect(refusals).toEqual([
+    expect.objectContaining({ ref: principalRefOf(idOf(bridge)), reason: "another root" }),
+  ]);
+  // The same, with its own root: revoked (the fixture is otherwise lawful), the refusal gone.
   await revocationsOf(w.a, [w.control]).tick();
   expect(revokedInI(w.I)).toEqual([toHex(idOf(bridge))]);
+  expect(await w.a.runtime.localState.get(REFUSALS_KEY)).toEqual({});
 });
 
 // Arbiter round after review r2 of obsidian#124.
