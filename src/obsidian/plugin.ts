@@ -67,6 +67,7 @@ import { MutationGuard } from "../core/projection/guard";
 import { ProjectionNotices } from "../core/projection/notices";
 import { applyRepair } from "../core/projection/reassociation";
 import { type NoteIO, type NoteOutcome, ProjectionWriter } from "../core/projection/writer";
+import type { ControlStateForDiagnostics } from "../core/reminders/bridge-diagnostics";
 import { rosterMac } from "../core/reminders/section-status";
 import { readableCopy, sharedSectionText } from "../core/sections/clipboard";
 import type { TargetCapture } from "../core/sections/target";
@@ -1436,6 +1437,13 @@ export default class OpenLfcpPlugin extends Plugin {
       runtime: this.runtime,
       collab: this.#collaboration(),
       sections: this.sections,
+      bridge: async () => {
+        const c = this.reminders.control();
+        if (c === undefined || this.runtime?.status.kind !== "ready") return undefined;
+        return (await this.deviceService()?.controlPort(c))?.state() as
+          | ControlStateForDiagnostics
+          | undefined;
+      },
       events: this.#diagnostics.events,
       plugin: this.manifest.version,
       obsidian: apiVersion,

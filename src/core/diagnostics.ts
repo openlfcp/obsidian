@@ -11,6 +11,8 @@
 // a path or (by default) an identifier or an address, whatever field it
 // came through.
 
+import type { BridgeFacts } from "./reminders/bridge-diagnostics";
+
 /** One safe event: when, what kind, and code-like details only. */
 export interface DiagnosticEvent {
   readonly at: number;
@@ -77,6 +79,8 @@ export interface DiagnosticInput {
    * has not run, and the next start tries it again.
    */
   readonly keptShares?: { readonly sent: number; readonly deleting: number };
+  /** The connected Reminders bridge: codes and counts read from C (A§11), or absent. */
+  readonly bridge?: BridgeFacts;
   readonly events: readonly DiagnosticEvent[];
 }
 
@@ -182,6 +186,30 @@ export function platformName(p: PlatformFlags): string {
   return `${p.isMobileApp ? "mobile" : "desktop"}-${os}`;
 }
 
+/** C's own codes are lowercase with "_" or "." ("list_missing", "bootstrap.list.unknown"). */
+const SNAKE = /^[a-z][a-z0-9_.-]{0,63}(?::[a-z][a-z0-9_.-]{0,63})?$/;
+const bridgeCode = (v: string): string => (SNAKE.test(v) ? v : code(v));
+
+const counted = (m: Readonly<Record<string, number>>): string =>
+  Object.entries(m)
+    .map(([k, n]) => `${bridgeCode(k)} ${n}`)
+    .join(", ") || "none";
+
+/** The Reminders bridge's section: its versions, states and counts from C, no names. */
+function bridgeLines(b: BridgeFacts | undefined): string[] {
+  if (b === undefined) return [];
+  return [
+    "",
+    "Reminders bridge:",
+    `  macOS ${code(b.macos)} · protocol ${b.protocol ?? "none"} · certification ${code(b.certification)} · state ${code(b.state)} · last heartbeat ${b.heartbeatAgeMinutes === null ? "none" : `${b.heartbeatAgeMinutes} min ago`}`,
+    `  sections by state: ${counted(b.bindings)}`,
+    `  needs attention: ${counted(b.attention)}`,
+    `  turn off or remove in progress: ${counted(b.lifecycle)}`,
+    `  pending to Apple ${b.pendingToApple} · pending to LFCP ${b.pendingToLfcp} · refused ${b.refused} · unconfirmed ${b.unconfirmed}`,
+    `  requests by state: ${counted(b.requests)}`,
+  ];
+}
+
 /** The report as plain text (LFCP-02-065): safe by default, identifiers only when `detailed`. */
 export function diagnosticReport(input: DiagnosticInput, detailed: boolean): string {
   const lines: string[] = [
@@ -255,6 +283,7 @@ export function diagnosticReport(input: DiagnosticInput, detailed: boolean): str
       : [
           `Given-up shares to be deleted at the next start: ${input.keptShares.deleting} (never sent; the deletion did not finish)`,
         ]),
+    ...bridgeLines(input.bridge),
     "",
     `Recent events: ${input.events.length}`,
   );

@@ -65,6 +65,63 @@ jobs:
       - name: Build leaves the tree clean
         run: test -z "$(git status --porcelain)"
 
+  # The candidate (E-027): the three files Obsidian reads from a release
+  # (main.js, manifest.json, styles.css), built from this commit with the
+  # development SDK pin, and their SHA-256 sums, as one artifact. The native
+  # e2e, the certification run and the freeze take the plugin from here;
+  # nothing is tagged or published. The files are made by
+  # scripts/release-assets.mjs, so they are what a release would hold.
+  candidate:
+    needs: build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: obsidian
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: obsidian
+      - id: sdk-ts-lock
+        run: echo "commit=$(jq -er .commit sdk-ts.lock)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: openlfcp/sdk-ts
+          ref: ${{ steps.sdk-ts-lock.outputs.commit }}
+          path: sdk-ts
+          sparse-checkout: packages
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: obsidian/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: obsidian/pnpm-lock.yaml
+      - run: node scripts/sdk-ts-pack.mjs
+      - run: pnpm install --frozen-lockfile
+      - name: Build the candidate files
+        run: node scripts/release-assets.mjs
+      - name: Record SHA-256
+        working-directory: obsidian/release
+        run: |
+          sha256sum main.js manifest.json styles.css | tee SHA256SUMS
+          {
+            echo "### Plugin candidate $(jq -r .version manifest.json) at ${GITHUB_SHA::12}"
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin-candidate
+          path: |
+            obsidian/release/main.js
+            obsidian/release/manifest.json
+            obsidian/release/styles.css
+            obsidian/release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 90
+
   # L2 (MVP 0.6): the plugin core against the real LFCP Bridge host on its fake
   # Reminders account (test/e2e/bridge-turn-on.test.ts). The host is
   # openlfcp/bridge's test host at the commit in bridge.lock, fetched and packed
