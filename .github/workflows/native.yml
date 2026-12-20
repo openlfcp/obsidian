@@ -307,12 +307,16 @@ jobs:
             files=(test/native/specs/$s.e2e.mjs)
             # A name without glob characters is not expanded: check it exists.
             if [ ${#files[@]} -eq 0 ] || [ ! -f "${files[0]}" ]; then echo "::error::no spec matches '$s'"; exit 1; fi
-            selected+=("${files[@]}")
+            # The l6-* specs need the installed bridge (bridge_run): a glob leaves them out; naming only them fails.
+            kept=()
+            for f in "${files[@]}"; do case "${f##*/}" in l6-*) ;; *) kept+=("$f") ;; esac; done
+            if [ ${#kept[@]} -eq 0 ]; then echo "::error::'$s' selects only L6 specs: they need bridge_run (L6 mode)"; exit 1; fi
+            selected+=("${kept[@]}")
           done
           # Paths relative to test/native, where the harness runs WebdriverIO.
           args=()
           for f in "${selected[@]}"; do args+=("--spec" "${f#test/native/}"); done
-          if [ ${#selected[@]} -eq 0 ]; then selected=(test/native/specs/*.e2e.mjs); fi
+          if [ ${#selected[@]} -eq 0 ]; then for f in test/native/specs/*.e2e.mjs; do case "${f##*/}" in l6-*) ;; *) selected+=("$f") ;; esac; done; fi
           # Known failing specs (test/native/known-failing.txt): out of the gating run.
           : > "$RUNNER_TEMP/known-failing"
           known=0
