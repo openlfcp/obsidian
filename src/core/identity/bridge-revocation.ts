@@ -165,6 +165,12 @@ export class BridgeRevocations {
   async #step(port: ServiceControlPort): Promise<void> {
     const c = toHex(port.resource);
     const journaled = await this.#finishJournal(port);
+    // TEMP-DEBUG
+    await this.#put("reminders-debug-step", "last", {
+      journaled: typeof journaled === "string" ? journaled : journaled.message,
+      conflict: baseConflict(port),
+      bases: baseApprovals(port, port.resource).length,
+    } as never);
     // A§3.1: in a conflict, nothing written by a service is acted on.
     if (journaled === "done" && !baseConflict(port))
       await this.#revokeAll(port, { kind: "lifecycle" });
@@ -316,6 +322,11 @@ export class BridgeRevocations {
     if (journaled !== "done") return typeof journaled === "string" ? null : journaled.message;
     const I = await this.#d.identity();
     const state = port.state();
+    // TEMP-DEBUG
+    await this.#put("reminders-debug-step", "all", {
+      I: I === null ? "null" : "ok",
+      state: state === undefined ? "undefined" : "ok",
+    } as never);
     if (I === null || state === undefined) return null;
     const causes: ControlRevocationCause[] =
       cause.kind === "everything"
