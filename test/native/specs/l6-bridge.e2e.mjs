@@ -326,9 +326,9 @@ describe("the plugin candidate against the installed bridge", () => {
         await p.deviceService().bridgeRevocations().tick().catch((x) => { tick = `threw ${x?.message}`; });
         const afterBridges = await p.runtime.localState.get("reminders-revocations");
         const approvalsAfter = Object.entries((await p.deviceService().controlPort(C))?.state()?.approvals ?? {}).map(([k, a]) => `${k.slice(0, 8)}:${a.role}:${a.revoked ? "revoked" : "live"}`);
-        const late = afterBridges !== null && afterBridges !== undefined && after === null;
+        const late = approvals.some((x) => x.includes(":section:live")) && approvalsAfter.every((x) => !x.includes(":section:live"));
         const diagnosis = late
-          ? "the revocation tick journaled nothing until bridges() had named the control: DeviceService.bridgeRevocations controls() lists no control (the roster names are read once, #controlsOpened)"
+          ? "the revocation tick revoked nothing until bridges() had named the control, then revoked the section: DeviceService.bridgeRevocations controls() lists no control (the roster names are read once, #controlsOpened)"
           : `no revocation journaled even after bridges(): approvals ${approvalsAfter}`;
         return { C: C.slice(0, 8), bridges, lifecycle: st?.lifecycle, approvals, journal, tick, devices, after, afterBridges, sec, rows, diagnosis };
       }, C).catch((x) => `facts: ${x.message}`);
