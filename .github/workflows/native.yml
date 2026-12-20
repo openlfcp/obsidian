@@ -251,8 +251,8 @@ jobs:
           gh run download "$run" -R "$GITHUB_REPOSITORY" --name plugin-candidate --dir "$NATIVE_PLUGIN_DIR"
           (cd "$NATIVE_PLUGIN_DIR" && sha256sum -c SHA256SUMS && ls main.js manifest.json styles.css)
           echo "candidate run $run: $(jq -r '.id + " " + .version' "$NATIVE_PLUGIN_DIR/manifest.json")" | tee -a "$GITHUB_STEP_SUMMARY"
-      # The bridge at the commit its DMG was built from (not bridge.lock, which pins the L2 test host):
-      # its scripts install the app, drive its menu and check the manifest of that very build.
+      # The bridge's stand scripts (main, not bridge.lock, which pins the L2 test host, nor the DMG's
+      # commit, which may predate the stand): they install the app, drive its menu, check the manifest.
       - name: The installed bridge (L6)
         if: env.NATIVE_L6 == '1'
         working-directory: .
@@ -260,9 +260,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BRIDGE_RUN: ${{ inputs.bridge_run }}
         run: |
-          commit="$(gh run view "$BRIDGE_RUN" -R openlfcp/bridge --json headSha --jq .headSha)"
+          commit="$(gh api repos/openlfcp/bridge/commits/main --jq .sha)"
           git init -q bridge && git -C bridge fetch -q --depth 1 https://github.com/openlfcp/bridge.git "$commit"
           git -C bridge -c advice.detachedHead=false switch -q --detach "$commit"
+          echo "bridge scripts at $commit"
           sdk="$(jq -er .commit bridge/sdk-ts.lock)"
           git init -q bridge-sdk-ts && git -C bridge-sdk-ts fetch -q --depth 1 https://github.com/openlfcp/sdk-ts.git "$sdk"
           git -C bridge-sdk-ts -c advice.detachedHead=false switch -q --detach "$sdk"
@@ -363,7 +364,7 @@ jobs:
             else echo "::error::$id: ${f##*/} $(jq -r '.status + " " + .evidence' "$f" 2>/dev/null || echo missing)"; rc=1; fi
           done
           # The full L6 verdict is the bridge's: IDs of its other scenarios are not here, so it only prints.
-          node bridge/scripts/scenarios/verdict.mjs --level L6 "$LFCP_L6_RESULTS" || [ $? -eq 1 ]
+          node bridge/scripts/scenarios/verdict.mjs --level L6 "$LFCP_L6_RESULTS" | grep -E 'SMOKE-(CONNECT|SECTION|PREVIEW|QUESTION|TURN|REMOVE)|L6:' || [ $? -eq 1 ]
           exit $rc
       - name: Known failing specs (not gating)
         if: ${{ !cancelled() && steps.choose.outcome == 'success' && steps.choose.outputs.known != '0' }}
