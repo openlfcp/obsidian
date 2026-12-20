@@ -342,7 +342,7 @@ export class BridgeRevocations {
         });
         dbg.push({
           cause: k.kind,
-          lifecycle: JSON.stringify(state.lifecycle, (_k, v) =>
+          lifecycle: JSON.stringify(state.lifecycle, (_k, v: unknown) =>
             typeof v === "bigint" ? String(v) : v,
           ),
           targets: r.targets.length,
