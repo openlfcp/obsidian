@@ -22,14 +22,13 @@ let server;
 let X; // the section's Resource (hex)
 let C; // the bridge's control Resource (hex)
 
-/** The section's row as the plugin's driver reads it now (after a sync): JSON-safe facts. */
+/** The section's row as the plugin's driver holds it now (read only; the plugin's own timer syncs): JSON-safe facts. */
 const row = () =>
   inA(
     async ({ app }, C, X, title) => {
       const bytes = (h) => Uint8Array.from(Buffer.from(h, "hex"));
       const p = app.plugins.plugins["shared-tasks"];
       const d = p.deviceService().sectionDriver();
-      await d.sync(bytes(C), bytes(X));
       const v = await d.view(bytes(C), bytes(X), { section: title, online: true });
       return { kind: v.kind, line: v.line?.kind, toggle: v.controls?.toggle, notice: v.controls?.notice?.text, message: v.message, added: v.view?.added, turnOn: v.view?.turnOn, blocked: v.view?.blocked, binding: (await p.deviceService().controlPort(C))?.state()?.bindings?.[Buffer.from(X, "hex").toString("base64url")]?.state };
     },
