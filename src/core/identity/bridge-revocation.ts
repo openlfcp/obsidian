@@ -334,10 +334,17 @@ export class BridgeRevocations {
     try {
       const dbg: unknown[] = [];
       for (const k of causes) {
-        const r = controlRevocationTargets({ root: I.root, identity: I.state, control: port, cause: k });
+        const r = controlRevocationTargets({
+          root: I.root,
+          identity: I.state,
+          control: port,
+          cause: k,
+        });
         dbg.push({
           cause: k.kind,
-          lifecycle: JSON.stringify(state.lifecycle, (_k, v) => (typeof v === "bigint" ? String(v) : v)),
+          lifecycle: JSON.stringify(state.lifecycle, (_k, v) =>
+            typeof v === "bigint" ? String(v) : v,
+          ),
           targets: r.targets.length,
           refused: r.refused,
           approvals: Object.entries(state.approvals).map(([ref, a]) => {
@@ -352,8 +359,8 @@ export class BridgeRevocations {
               bound: d !== undefined,
               kind: d?.kind,
               leaf: d?.chain?.leaf === undefined ? null : toBase64url(d.chain.leaf.payloadDigest),
-              issued: [...I.state.devices.values()].some((o) =>
-                P !== undefined && o.issuers.some((e) => toHex(e) === toHex(P)),
+              issued: [...I.state.devices.values()].some(
+                (o) => P !== undefined && o.issuers.some((e) => toHex(e) === toHex(P)),
               ),
             };
           }),
