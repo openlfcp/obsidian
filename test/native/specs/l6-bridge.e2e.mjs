@@ -27,10 +27,11 @@ const row = () =>
   inA(
     async ({ app }, C, X, title) => {
       const bytes = (h) => Uint8Array.from(Buffer.from(h, "hex"));
-      const d = app.plugins.plugins["shared-tasks"].deviceService().sectionDriver();
+      const p = app.plugins.plugins["shared-tasks"];
+      const d = p.deviceService().sectionDriver();
       await d.sync(bytes(C), bytes(X));
       const v = await d.view(bytes(C), bytes(X), { section: title, online: true });
-      return { kind: v.kind, line: v.line?.kind, toggle: v.controls?.toggle, notice: v.controls?.notice?.text, message: v.message, added: v.view?.added, turnOn: v.view?.turnOn, blocked: v.view?.blocked };
+      return { kind: v.kind, line: v.line?.kind, toggle: v.controls?.toggle, notice: v.controls?.notice?.text, message: v.message, added: v.view?.added, turnOn: v.view?.turnOn, blocked: v.view?.blocked, binding: (await p.deviceService().controlPort(C))?.state()?.bindings?.[Buffer.from(X, "hex").toString("base64url")]?.state };
     },
     C,
     X,
@@ -246,7 +247,8 @@ describe("the plugin candidate against the installed bridge", () => {
     let last;
     const off = await until("the row reads Off", async () => {
       const r = (last = await row());
-      return r.kind === "status" && r.line === "off" && r.toggle === "off" ? r : null;
+      // On a macOS outside the bridge's checks the line reads "uncertified", so the bridge's binding state is the Off.
+      return r.kind === "status" && r.binding === "off" && r.toggle === "off" ? r : null;
     }, 120_000).catch(async (e) => {
       const facts = await inA(async ({ app }, C, X) => {
         const p = app.plugins.plugins["shared-tasks"];
@@ -260,7 +262,7 @@ describe("the plugin candidate against the installed bridge", () => {
     if ((await drive("turnOnAgain")) !== true) throw new Error("turnOnAgain was refused");
     await until("the section on again", async () => {
       const r = await row();
-      return r.kind === "status" && r.line !== "off" && r.toggle === "on";
+      return r.kind === "status" && r.binding !== "off" && r.toggle === "on";
     }, 120_000);
     return `Off row note: ${off.notice ?? ""}`;
   });

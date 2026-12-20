@@ -67,8 +67,7 @@ export async function until(what, fn, timeout = 120_000) {
  * error (the test fails too: no known-failing, no retry). The file is written whichever way it ends.
  */
 export function scenario(id, body) {
-  it(id, async function () {
-    this.timeout(600_000); // the bridge's own waits (sync, import) are minutes, not mocha's 2
+  it(id, async () => {
     const dir = l6Env().results;
     mkdirSync(dir, { recursive: true });
     const write = (status, evidence) => writeFileSync(path.join(dir, `${id}.json`), `${JSON.stringify({ id, status, evidence: String(evidence).slice(-800) })}\n`);

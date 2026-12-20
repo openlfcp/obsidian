@@ -85,6 +85,7 @@ export const config = {
   services: ["obsidian"],
   reporters: ["spec"],
   cacheDir,
-  mochaOpts: { ui: "bdd", timeout: 120_000 },
+  // L6: the bridge's own waits (sync, import) are minutes.
+  mochaOpts: { ui: "bdd", timeout: l6 ? 600_000 : 120_000 },
   logLevel: "warn",
 };
