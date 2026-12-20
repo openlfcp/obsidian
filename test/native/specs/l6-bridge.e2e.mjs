@@ -312,7 +312,12 @@ describe("the plugin candidate against the installed bridge", () => {
         const st = (await p.deviceService().controlPort(C))?.state();
         const approvals = Object.entries(st?.approvals ?? {}).map(([k, a]) => `${k.slice(0, 8)}:${a.role}:${a.revoked ? "revoked" : "live"}`);
         const journal = await p.runtime.localState.get("reminders-revocations");
-        return { lifecycle: st?.lifecycle, approvals, journal };
+        let tick = "ok";
+        await p.deviceService().bridgeRevocations().tick().catch((x) => { tick = `threw ${x?.message}`; });
+        const list = await p.deviceService().devices().catch((x) => `threw ${x?.message}`);
+        const devices = typeof list === "string" ? list : { kind: list.kind, rows: (list.rows ?? list.devices ?? []).map((r) => ({ this: r.thisDevice, manages: r.manages, state: r.state })) };
+        const after = await p.runtime.localState.get("reminders-revocations");
+        return { lifecycle: st?.lifecycle, approvals, journal, tick, devices, after };
       }, C).catch((x) => `facts: ${x.message}`);
       throw new Error(`${e.message}; last: ${JSON.stringify(last)}; pane: ${await paneText()}; ${JSON.stringify(facts, (_k, v) => (typeof v === "bigint" ? String(v) : v))}`);
     });
