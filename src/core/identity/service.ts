@@ -1886,13 +1886,11 @@ export class DeviceService {
           return port === undefined ? [] : [port];
         });
         // TEMP-DEBUG
-        await runtime.localState
-          .update("reminders-debug-controls", () => ({
-            opened: this.#controlsOpened,
-            names: this.#controlNames.size,
-            ports: ports.length,
-          }))
-          .catch(() => undefined);
+        (globalThis as Record<string, unknown>).__dbgControls = {
+          opened: this.#controlsOpened,
+          names: this.#controlNames.size,
+          ports: ports.length,
+        };
         return ports;
       },
       identity: async () => {
