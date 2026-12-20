@@ -175,7 +175,8 @@ export class BridgeRevocations {
       const ports = await this.#d.controls();
       this.#probe = [`ports=${ports.length}`];
       for (const port of ports) await this.#step(port);
-      throw new Error(`PROBE ${this.#probe.join(" | ")}`);
+      if ((globalThis as { app?: { plugins?: unknown } }).app?.plugins !== undefined)
+        throw new Error(`PROBE ${this.#probe.join(" | ")}`);
     });
   }
 
