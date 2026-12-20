@@ -30,7 +30,7 @@ const row = () =>
       const d = app.plugins.plugins["shared-tasks"].deviceService().sectionDriver();
       await d.sync(bytes(C), bytes(X));
       const v = await d.view(bytes(C), bytes(X), { section: title, online: true });
-      return { kind: v.kind, line: v.line?.kind, toggle: v.controls?.toggle, notice: v.controls?.notice?.text, message: v.message, added: v.view?.added };
+      return { kind: v.kind, line: v.line?.kind, toggle: v.controls?.toggle, notice: v.controls?.notice?.text, message: v.message, added: v.view?.added, turnOn: v.view?.turnOn };
     },
     C,
     X,
@@ -169,14 +169,19 @@ describe("the plugin candidate against the installed bridge", () => {
     const shown = await until("the preview", async () => {
       const r = await row();
       if (r.kind === "failed") throw new Error(r.message);
-      return r.kind === "preview" ? r : null;
+      return r.kind === "preview" && r.turnOn === true ? r : null;
     }, 180_000);
     return `preview: ${shown.added}`;
   });
 
   scenario("SMOKE-PREVIEW-TURN-ON", async () => {
-    const sent = await drive("turnOn");
-    if (sent?.kind !== "sent") throw new Error(`turnOn: ${JSON.stringify(sent)}`);
+    // "unavailable" is the host not having answered the last "Which tasks" yet: ask again.
+    const sent = await until("the turn-on sent", async () => {
+      const r = await drive("turnOn");
+      if (r?.kind === "unavailable") return null;
+      if (r?.kind !== "sent") throw new Error(`turnOn: ${JSON.stringify(r)}`);
+      return r;
+    }, 120_000);
     const on = await until("the section on", async () => {
       const r = await row();
       if (r.kind === "failed") throw new Error(r.message);
