@@ -290,7 +290,11 @@ describe("the plugin candidate against the installed bridge", () => {
   scenario("SMOKE-REMOVE", async () => {
     // "Remove from Reminders…" in the pane, [Remove] in its dialog. "Finishing removal" is the wait for the
     // devices' approvals to be revoked: only the removed outcome passes.
-    await until("Remove from Reminders… pressed", () => press("reminders:remove"), 60_000);
+    await until("Remove from Reminders… pressed", () => press("reminders:remove"), 60_000).catch(async (e) => {
+      const keys = await inA(() => [...document.querySelectorAll("[data-pane-key]")].map((x) => `${x.dataset.paneKey}${x.getAttribute("aria-disabled") === "true" ? "(disabled)" : ""}`));
+      const ops = await inA(async ({ app }, C) => (await app.plugins.plugins["shared-tasks"].deviceService().controlPort(C))?.state()?.service?.ops, C);
+      throw new Error(`${e.message}; row: ${JSON.stringify(await row())}; keys: ${keys}; ops: ${JSON.stringify(ops)}; pane: ${await paneText()}`);
+    });
     await until("the Remove dialog", () => dialogPress("Remove"), 30_000);
     let last;
     await until("the removal done", async () => {
