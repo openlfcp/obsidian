@@ -317,9 +317,12 @@ describe("the plugin candidate against the installed bridge", () => {
         const list = await p.deviceService().devices().catch((x) => `threw ${x?.message}`);
         const devices = typeof list === "string" ? list : { kind: list.kind, rows: (list.rows ?? list.devices ?? []).map((r) => ({ this: r.thisDevice, manages: r.manages, state: r.state })) };
         const after = await p.runtime.localState.get("reminders-revocations");
-        return { lifecycle: st?.lifecycle, approvals, journal, tick, devices, after };
+        const port = await p.deviceService().controlPort(C);
+        const sec = Object.entries(st?.approvals ?? {}).filter(([, a]) => a.role === "section").map(([k, a]) => ({ ref: k.slice(0, 8), a, creators: port.creatorsOf("approvals", k) }));
+        const rows = typeof list === "string" ? list : (list.rows ?? list.devices ?? []);
+        return { lifecycle: st?.lifecycle, approvals, journal, tick, devices, after, sec, rows };
       }, C).catch((x) => `facts: ${x.message}`);
-      throw new Error(`${e.message}; last: ${JSON.stringify(last)}; pane: ${await paneText()}; ${JSON.stringify(facts, (_k, v) => (typeof v === "bigint" ? String(v) : v))}`);
+      throw new Error(`${e.message}; last: ${JSON.stringify(last)}; pane: ${await paneText()}; ${JSON.stringify(facts, (_k, v) => (typeof v === "bigint" ? String(v) : v instanceof Uint8Array ? Buffer.from(v).toString("hex").slice(0, 16) : v))}`);
     });
     return `row: ${last.kind}; ${(await paneText()).slice(0, 160)}`;
   });
