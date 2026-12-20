@@ -306,7 +306,15 @@ describe("the plugin candidate against the installed bridge", () => {
       if (v.kind === "failed") throw new Error(v.message);
       return v.kind === "off" && (await paneText()).includes("was removed from Reminders");
     }, 180_000).catch(async (e) => {
-      throw new Error(`${e.message}; last: ${JSON.stringify(last)}; pane: ${await paneText()}`);
+      // Who revokes the approvals is this device's tick (a device that manages devices): its journal and C's facts.
+      const facts = await inA(async ({ app }, C) => {
+        const p = app.plugins.plugins["shared-tasks"];
+        const st = (await p.deviceService().controlPort(C))?.state();
+        const approvals = Object.entries(st?.approvals ?? {}).map(([k, a]) => `${k.slice(0, 8)}:${a.role}:${a.revoked ? "revoked" : "live"}`);
+        const journal = await p.runtime.localState.get("reminders-revocations");
+        return { lifecycle: st?.lifecycle, approvals, journal };
+      }, C).catch((x) => `facts: ${x.message}`);
+      throw new Error(`${e.message}; last: ${JSON.stringify(last)}; pane: ${await paneText()}; ${JSON.stringify(facts, (_k, v) => (typeof v === "bigint" ? String(v) : v))}`);
     });
     return `row: ${last.kind}; ${(await paneText()).slice(0, 160)}`;
   });
