@@ -251,7 +251,8 @@ jobs:
           gh run download "$run" -R "$GITHUB_REPOSITORY" --name plugin-candidate --dir "$NATIVE_PLUGIN_DIR"
           (cd "$NATIVE_PLUGIN_DIR" && sha256sum -c SHA256SUMS && ls main.js manifest.json styles.css)
           echo "candidate run $run: $(jq -r '.id + " " + .version' "$NATIVE_PLUGIN_DIR/manifest.json")" | tee -a "$GITHUB_STEP_SUMMARY"
-      # The bridge at bridge.lock: its scripts install the app, drive its menu and check the manifest.
+      # The bridge at the commit its DMG was built from (not bridge.lock, which pins the L2 test host):
+      # its scripts install the app, drive its menu and check the manifest of that very build.
       - name: The installed bridge (L6)
         if: env.NATIVE_L6 == '1'
         working-directory: .
@@ -259,7 +260,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BRIDGE_RUN: ${{ inputs.bridge_run }}
         run: |
-          commit="$(jq -er .commit obsidian/bridge.lock)"
+          commit="$(gh run view "$BRIDGE_RUN" -R openlfcp/bridge --json headSha --jq .headSha)"
           git init -q bridge && git -C bridge fetch -q --depth 1 https://github.com/openlfcp/bridge.git "$commit"
           git -C bridge -c advice.detachedHead=false switch -q --detach "$commit"
           sdk="$(jq -er .commit bridge/sdk-ts.lock)"

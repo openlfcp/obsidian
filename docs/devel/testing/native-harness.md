@@ -133,7 +133,7 @@ gh workflow run native.yml --ref main -f bridge_run=<openlfcp/bridge release.yml
 checkout: it is the `plugin-candidate` artifact of `ci.yml` (`main.js`, `manifest.json`, `styles.css`,
 verified with its `SHA256SUMS`; `candidate_run` or the latest successful run on the ref). The bridge is
 the Dev-candidate DMG of `bridge_run`, installed the way a user does by `scripts/native-bridge-install.sh`
-with the scripts of `openlfcp/bridge` at `bridge.lock` (manifest check, TCC row for the shell, launchd
+with the scripts of `openlfcp/bridge` at the commit that run built (manifest check, TCC row for the shell, launchd
 start, `certification-test on`, the Accessibility driver and the person at Reminders).
 
 `l6-bridge.e2e.mjs` records one result file per scenario ID in `$LFCP_L6_RESULTS`

@@ -2,7 +2,7 @@
 # The installed bridge for the native harness in L6 mode (MVP 0.6 T§4, E-054c): the Dev-candidate DMG
 # of openlfcp/bridge's release chain installed the way a user does, then what the specs need to drive
 # it from outside: its status-item menu through Accessibility, a person at Reminders, verification mode.
-# The steps and scripts are the bridge's own (scripts/e2e/stand.sh at bridge.lock); this one stops
+# The steps and scripts are the bridge's own (scripts/e2e/stand.sh, at the commit the DMG was built from); this one stops
 # before any scenario, because the scenarios here are the specs of test/native/specs/l6-*.e2e.mjs.
 #
 #   scripts/native-bridge-install.sh <bridge checkout, built> <dist dir> <work dir>
