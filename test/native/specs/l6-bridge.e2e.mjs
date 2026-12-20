@@ -116,16 +116,23 @@ describe("the plugin candidate against the installed bridge", () => {
       app.setting.openTabById("shared-tasks");
     });
     await until("[Connect Apple Reminders] in Settings", () => settingsPress("Connect Apple Reminders"));
-    const link = await until("the plugin's link", () => inA(() => window.__l6Links.at(-1)));
-    // The shell's side of an opened link: on the clipboard, then "Paste connection link…" in the menu.
+    const link = await until("the plugin's link", () => inA(() => window.__l6Links.find((u) => u.startsWith("lfcp-bridge:"))));
+    // The shell's side of an opened link: on the clipboard, then "Paste connection link…" in the menu
+    // (again while the window does not show the code: the app may not have been ready for the first paste).
+    let seen = "";
     execFileSync("pbcopy", { input: link });
     ax("menu", BID, "Paste connection link…");
-    const text = await until("the code in the app's window", () => {
+    const text = await until("the code in the app's window", async () => {
       try {
         return ax("text", BID, "code-text", "Your code: ").trim();
-      } catch {
+      } catch (e) {
+        seen = String(e.stderr ?? e.message).slice(-200);
+        execFileSync("pbcopy", { input: link });
+        ax("menu", BID, "Paste connection link…");
         return "";
       }
+    }).catch(async (e) => {
+      throw new Error(`${e.message}; link: ${link.slice(0, 24)}; links: ${JSON.stringify(await inA(() => window.__l6Links.map((u) => u.slice(0, 24))))}; ${seen}`);
     });
     const code = /^Your code: (.+?)\. Confirm/.exec(text)?.[1];
     if (code === undefined) throw new Error(`no code in the window: ${text}`);
