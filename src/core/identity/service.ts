@@ -1886,7 +1886,7 @@ export class DeviceService {
           return port === undefined ? [] : [port];
         });
         // TEMP-DEBUG
-        (globalThis as Record<string, unknown>).__dbgControls = {
+        (window as unknown as Record<string, unknown>).__dbgControls = {
           opened: this.#controlsOpened,
           names: this.#controlNames.size,
           ports: ports.length,
