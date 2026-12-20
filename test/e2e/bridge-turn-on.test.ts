@@ -80,6 +80,10 @@ it("previews a section and turns it on with its planHash: the host accepts it", 
   );
   expect(ready).toMatchObject({ server: server.url, gate: "certified" });
 
+  // A tick before the bridge is connected (the plugin ticks from its start): its C is not in the
+  // roster yet, and the later ticks must still find it (svc-31).
+  await mac.service.bridgeRevocations().tick();
+
   // "Connect Apple Reminders": the link to the app over IPC, the code compared, [Yes].
   const connect = mac.service.connector();
   const attempt = await connect.start("Vault", "MacBook Air");
@@ -153,6 +157,7 @@ it("previews a section and turns it on with its planHash: the host accepts it", 
   type CState = {
     events?: Record<string, { state?: string }>;
     bindings?: Record<string, Record<string, unknown>>;
+    approvals?: Record<string, { role?: string; revoked?: unknown }>;
   };
   const done = await panel("status", "the section on");
   const binding = await until(
@@ -255,6 +260,32 @@ it("previews a section and turns it on with its planHash: the host accepts it", 
     op: "remove",
     bindings: [{ binding: ref }],
   });
+
+  // The plugin's next ticks act on that lifecycle (A§5.3 (b)): the section's approval is revoked
+  // in I and in C, or the SDK's refusal is journaled with its reason (svc-31).
+  const revocations = mac.service.bridgeRevocations();
+  const cHex = Buffer.from(C).toString("hex");
+  const sectionRef = Object.entries((port.state() as CState).approvals ?? {}).find(
+    ([, a]) => a.role === "section" && !a.revoked,
+  )?.[0];
+  expect(sectionRef).toBeDefined();
+  let refusal = "";
+  await until(
+    "the section's approval revoked",
+    async () => {
+      await revocations.tick();
+      await driver.sync(C, X);
+      refusal = (await revocations.refusals(cHex)).map((r) => `${r.ref}: ${r.reason}`).join("; ");
+      return (
+        (port.state() as CState).approvals?.[sectionRef as string]?.revoked === true ||
+        refusal !== "" ||
+        (await sleep(500), false)
+      );
+    },
+    60_000,
+  );
+  expect(refusal).toBe("");
+  expect((port.state() as CState).approvals?.[sectionRef as string]?.revoked).toBe(true);
 
   // SIGTERM: the host exits 0 and leaves nothing outside its state directory.
   expect(await h.stop()).toEqual({ code: 0, signal: null });

@@ -1862,7 +1862,6 @@ export class DeviceService {
   }
 
   #revocations: BridgeRevocations | null = null;
-  #controlsOpened = false;
 
   /**
    * Revoking a bridge's installations by the approval records of its C (MVP 0.6
@@ -1876,10 +1875,9 @@ export class DeviceService {
       flow: () => this.#flow(),
       localState: () => this.#runtime().localState,
       controls: async () => {
-        if (!this.#controlsOpened) {
-          await this.#openControls(this.#flow());
-          this.#controlsOpened = true;
-        }
+        // Every tick, not once: a C connected after the first tick (the bridge's) is in the
+        // roster only then, and a port not open here would leave its lifecycle unacted on.
+        await this.#openControls(this.#flow()).catch(() => undefined);
         const runtime = this.#runtime();
         return [...this.#controlNames.keys()].flatMap((c) => {
           const port = runtime.controlPort?.(fromHex(c) as ResourceId);
