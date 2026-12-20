@@ -120,6 +120,29 @@ artifact (a frame of each window: `NN-name-{alex,sam}-…`). `build-media.sh`
 (needs ffmpeg) adds the side-by-side `-pair-` frames and `demo.mp4` / `demo.gif`.
 Do not commit the frames.
 
+### L6 mode: the plugin candidate against the installed bridge
+
+For the L6 certification run of MVP 0.6 (T§4, E-054c) the workflow takes two more inputs:
+
+```sh
+gh workflow run native.yml --ref main -f bridge_run=<openlfcp/bridge release.yml run id> [-f candidate_run=<ci.yml run id>]
+```
+
+`bridge_run` switches the run to L6 mode: `macos-15` only, one Obsidian version, no other spec than
+`test/native/specs/l6-*.e2e.mjs` (and these never run without it). The plugin is not built from the
+checkout: it is the `plugin-candidate` artifact of `ci.yml` (`main.js`, `manifest.json`, `styles.css`,
+verified with its `SHA256SUMS`; `candidate_run` or the latest successful run on the ref). The bridge is
+the Dev-candidate DMG of `bridge_run`, installed the way a user does by `scripts/native-bridge-install.sh`
+with the scripts of `openlfcp/bridge` at `bridge.lock` (manifest check, TCC row for the shell, launchd
+start, `certification-test on`, the Accessibility driver and the person at Reminders).
+
+`l6-bridge.e2e.mjs` records one result file per scenario ID in `$LFCP_L6_RESULTS`
+(`SMOKE-CONNECT`, `SMOKE-SECTION`, `SMOKE-PREVIEW-TURN-ON`, `SMOKE-QUESTION-ANSWER`,
+`SMOKE-TURN-OFF-ON`, `SMOKE-REMOVE`): `{id, status, evidence}`, the files the bridge's L6 report
+(`scripts/e2e/l6.mjs`, `verdict.mjs`) merges; the artifact `native-macos-15-<version>` holds them in
+`l6-results/`. Only `pass` counts: there is no known-failing list, no skip and no `continue-on-error`
+in this mode, and the step "Per-ID results (L6)" fails the job when an ID is missing or not `pass`.
+
 ### Known failing
 
 `test/native/known-failing.txt` lists the specs that fail for a known
