@@ -1,6 +1,6 @@
 // L6 (MVP 0.6 T§4 item 3, E-054c): the plugin candidate in a real Obsidian against the installed,
 // unmodified LFCP Bridge app, on the reference server at LFCP_SERVER_BIN. Run with NATIVE_L6=1 (L6
-// mode, native.yml input bridge_run). Public control only: the plugin's own objects in Obsidian, and
+// mode, native.yml input bridge_run). Public control only: the plugin's visible controls in Obsidian, and
 // for the app its Accessibility driver and the person at Reminders (specs/support/l6.mjs). One ID
 // each, in this order, one result file per ID:
 //   SMOKE-CONNECT          [Connect Apple Reminders]: the link pasted in the menu, the code read from
@@ -10,7 +10,7 @@
 //   SMOKE-QUESTION-ANSWER  a person adds 11 reminders (over the import limit): the plugin shows the
 //                          question, "Add them" is pressed in the bridge's menu, the question resolves
 //   SMOKE-TURN-OFF-ON      Turn off (the row reads Off), then Turn on again
-//   SMOKE-REMOVE           Remove: the bridge finishes it, the row waits for the revocation, locked
+//   SMOKE-REMOVE           Remove: the bridge finishes it, the revocation completes, the row reads removed
 import { execFileSync } from "node:child_process";
 import { restartableServer } from "../peer.bundle.mjs";
 import { ax, BID, person, scenario, until } from "./support/l6.mjs";
@@ -38,41 +38,45 @@ const row = () =>
     TITLE,
   );
 
-/** Runs a driver method of the plugin on the section; its result. */
-const drive = (method, ...extra) =>
-  inA(
-    async ({ app }, method, C, X, title, extra) => {
-      const bytes = (h) => Uint8Array.from(Buffer.from(h, "hex"));
-      const d = app.plugins.plugins["shared-tasks"].deviceService().sectionDriver();
-      if (method === "turnOn") {
-        const v = await d.view(bytes(C), bytes(X), { section: title, online: true });
-        if (v.kind !== "preview") throw new Error(`no preview to turn on: ${v.kind}`);
-        if (v.view.turnOn === false) {
-          // The bridge's preview says turnOn:false on a macOS outside its checks even in certification
-          // test mode, where its turn-on op accepts the verification binding (A§9.4). The plugin offers
-          // nothing then, so the request the driver would journal is written for its next sync().
-          const b = crypto.getRandomValues(new Uint8Array(16));
-          const t = Date.now().toString(16).padStart(12, "0");
-          const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
-          const rid = `${t.slice(0, 8)}-${t.slice(8)}-7${h.slice(1, 4)}-${(8 + (b[3] & 3)).toString(16)}${h.slice(7, 10)}-${h.slice(10, 22)}`;
-          const key = `${C}:${Buffer.from(X, "hex").toString("base64url")}`;
-          await app.plugins.plugins["shared-tasks"].runtime.localState.update("reminders-section-requests", (all) => ({
-            ...(all ?? {}),
-            [key]: { ...(all?.[key] ?? {}), turnOn: { rid, args: { previewId: v.view.previewId, planHash: v.view.planHash }, at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"), included: 2, list: v.view.list ?? "" } },
-          }));
-          await d.sync(bytes(C), bytes(X));
-          return { kind: "sent" };
-        }
-        return d.turnOn(bytes(C), bytes(X), title, v.view);
-      }
-      return d[method](bytes(C), bytes(X), ...extra);
-    },
-    method,
-    C,
-    X,
-    TITLE,
-    extra,
-  );
+/** Clicks the plugin's visible control `data-pane-key=key` (an enabled one only); whether it did. */
+const press = (key) =>
+  inA((_o, key) => {
+    const b = [...document.querySelectorAll(`[data-pane-key="${key}"]`)].find((x) => x.getAttribute("aria-disabled") !== "true");
+    b?.click();
+    return b !== undefined;
+  }, key);
+
+/** The text of the section's row and question cards in the pane, as drawn. */
+const paneText = () => inA(() => [...document.querySelectorAll(".openlfcp-reminders, .openlfcp-questions")].map((x) => x.textContent).join("\n"));
+
+/** The toggle's aria-checked in the pane ("true", "false", "mixed"), or "" when not drawn. */
+const toggleState = () => inA(() => document.querySelector('[data-pane-key="reminders:toggle"]')?.getAttribute("aria-checked") ?? "");
+
+/** The plugin's "Apple Reminders" row in Settings: its text, and a press of its button by label. */
+const settingsText = () =>
+  inA(() => [...document.querySelectorAll(".setting-item")].find((i) => i.querySelector(".setting-item-name")?.textContent === "Apple Reminders")?.textContent ?? "");
+const settingsPress = (label) =>
+  inA((_o, label) => {
+    const item = [...document.querySelectorAll(".setting-item")].find((i) => i.querySelector(".setting-item-name")?.textContent === "Apple Reminders");
+    const b = [...(item?.querySelectorAll("button") ?? [])].find((x) => x.textContent === label);
+    b?.click();
+    return b !== undefined;
+  }, label);
+
+/** Presses a button of the open dialog by its label. */
+const dialogPress = (label) =>
+  inA((_o, label) => {
+    const b = [...document.querySelectorAll(".modal-container .modal button")].find((x) => x.textContent === label);
+    b?.click();
+    return b !== undefined;
+  }, label);
+
+/** The pane's row for the section, opening the plugin's pane when it is not there. */
+const paneRow = () =>
+  inA(({ app }) => {
+    if (document.querySelector('[data-pane-key="reminders:toggle"]') === null) app.commands.executeCommandById("shared-tasks:open-pane");
+    return document.querySelector('[data-pane-key="reminders:toggle"]') !== null;
+  });
 
 const menu = () => {
   try {
@@ -106,7 +110,12 @@ describe("the plugin candidate against the installed bridge", () => {
   });
 
   scenario("SMOKE-CONNECT", async () => {
-    await inA(({ app }) => app.plugins.plugins["shared-tasks"].reminders.connect());
+    // The plugin's Settings row: [Connect Apple Reminders], then [Yes, it matches] when the codes match.
+    await inA(({ app }) => {
+      app.setting.open();
+      app.setting.openTabById("shared-tasks");
+    });
+    await until("[Connect Apple Reminders] in Settings", () => settingsPress("Connect Apple Reminders"));
     const link = await until("the plugin's link", () => inA(() => window.__l6Links.at(-1)));
     // The shell's side of an opened link: on the clipboard, then "Paste connection link…" in the menu.
     execFileSync("pbcopy", { input: link });
@@ -120,28 +129,14 @@ describe("the plugin candidate against the installed bridge", () => {
     });
     const code = /^Your code: (.+?)\. Confirm/.exec(text)?.[1];
     if (code === undefined) throw new Error(`no code in the window: ${text}`);
-    await inA(async ({ app }) => {
-      const p = app.plugins.plugins["shared-tasks"];
-      const a = await p.deviceService().connector().attempt();
-      await p.reminders.callback({ event: "request-ready", attempt: a.id, vault: app.vault.getName() });
+    // No callback is sent from here: the plugin's own periodic step finds the app's request, and the
+    // Settings row then shows the same code and [Yes, it matches].
+    const shown = await until("the code and [Yes, it matches] in Settings", async () => {
+      const t = await settingsText();
+      return t.includes(code) && t.includes("Yes, it matches") ? t : "";
     });
-    const shown = await until("the plugin shows the code to compare", () =>
-      inA(async ({ app }) => {
-        const r = app.plugins.plugins["shared-tasks"].reminders;
-        await r.tick();
-        const v = r.view();
-        return v.state === "confirm-code" ? v.code : null;
-      }),
-    );
-    if (shown !== code) throw new Error(`the plugin shows ${shown}, the app ${code}`);
-    await inA(({ app }) => app.plugins.plugins["shared-tasks"].reminders.confirm(true));
-    C = await until("the connection ready", () =>
-      inA(async ({ app }) => {
-        const r = app.plugins.plugins["shared-tasks"].reminders;
-        await r.tick();
-        return r.view().state === "ready" ? r.control() : null;
-      }),
-    );
+    if (!(await settingsPress("Yes, it matches"))) throw new Error(`no [Yes, it matches]: ${shown}`);
+    C = await until("the connection ready", () => inA(({ app }) => app.plugins.plugins["shared-tasks"].reminders.control() ?? null));
     await until("Connected. in the app's window", () => {
       try {
         return ax("text", BID, "code-text", "Connected.");
@@ -149,6 +144,8 @@ describe("the plugin candidate against the installed bridge", () => {
         return "";
       }
     });
+    await until("Disconnect… in Settings", async () => (await settingsText()).includes("Disconnect…"));
+    await inA(({ app }) => app.setting.close());
     return `code ${code} matched; C ${C.slice(0, 12)}`;
   });
 
@@ -180,35 +177,44 @@ describe("the plugin candidate against the installed bridge", () => {
         return null;
       }, TITLE),
     );
-    // "All tasks": the default filter leaves out unassigned tasks without a due date.
-    const started = await drive("toggle", "all");
-    if (started?.kind !== "started") throw new Error(`toggle: ${JSON.stringify(started)}`);
+    // The pane's toggle "Show in Reminders" turns on the pairing; its preview dialog opens by itself.
+    await until("the pane's toggle", paneRow, 60_000);
+    await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
+    const dialog = () => inA(() => document.querySelector(".openlfcp-reminders-preview")?.textContent ?? "");
     let last;
-    const shown = await until("the preview", async () => {
-      const r = await row();
-      if (r.kind === "failed") throw new Error(r.message);
-      last = r;
-      return r.kind === "preview" ? r : null;
-    }, 180_000).catch((e) => {
-      throw new Error(`${e.message}; last: ${JSON.stringify(last)}`);
+    const shown = await until("the preview dialog", async () => {
+      last = await dialog();
+      return last.includes("Turn on") ? last : "";
+    }, 180_000).catch(async (e) => {
+      throw new Error(`${e.message}; dialog: ${last}; pane: ${await paneText()}; row: ${JSON.stringify(await row())}`);
     });
-    return `preview: ${shown.added}`;
+    // "All tasks": the default filter leaves out unassigned tasks without a due date.
+    await inA(() => {
+      const s = document.querySelector('.openlfcp-reminders-preview [data-pane-key="preview:filter"]');
+      if (s !== null && s.value !== "all") {
+        s.value = "all";
+        s.dispatchEvent(new Event("change"));
+      }
+    });
+    return `preview: ${shown.slice(0, 200)}`;
   });
 
   scenario("SMOKE-PREVIEW-TURN-ON", async () => {
-    // "unavailable" is the host not having answered the last "Which tasks" yet: ask again.
-    const sent = await until("the turn-on sent", async () => {
-      const r = await drive("turnOn");
-      if (r?.kind === "unavailable") return null;
-      if (r?.kind !== "sent") throw new Error(`turnOn: ${JSON.stringify(r)}`);
-      return r;
-    }, 120_000);
+    // The dialog's own [Turn on], as a user presses it; where it stays unavailable the ID fails.
+    let why = "";
+    await until("[Turn on] enabled in the preview", async () => {
+      if (await press("preview:turn-on")) return true;
+      why = await inA(() => document.querySelector(".openlfcp-reminders-preview")?.textContent ?? "no preview dialog");
+      return false;
+    }, 120_000).catch((e) => {
+      throw new Error(`${e.message}; dialog: ${why}`);
+    });
     const on = await until("the section on", async () => {
       const r = await row();
       if (r.kind === "failed") throw new Error(r.message);
-      return r.kind === "status" && r.toggle === "on" ? r : null;
+      return r.kind === "status" && r.toggle === "on" && (await toggleState()) === "true" ? r : null;
     }, 180_000);
-    return `row: ${on.line}`;
+    return `row: ${on.line}; pane toggle on`;
   });
 
   scenario("SMOKE-QUESTION-ANSWER", async () => {
@@ -217,15 +223,13 @@ describe("the plugin candidate against the installed bridge", () => {
     const list = lists.find((l) => l.title.includes(TITLE)) ?? lists[0];
     if (list === undefined) throw new Error("no verification list for the section");
     for (let i = 1; i <= 11; i++) person("create", list.id, `Human ${i}`);
-    const card = await until("the question card in the plugin", () =>
-      inA(async ({ app }, C, X, title) => {
-        const bytes = (h) => Uint8Array.from(Buffer.from(h, "hex"));
-        const p = app.plugins.plugins["shared-tasks"];
-        await p.deviceService().sectionDriver().sync(bytes(C), bytes(X));
-        const panel = await p.deviceService().sectionQuestions().view(bytes(C), bytes(X), { section: title });
-        return panel.card === undefined ? null : { text: panel.card.text, buttons: panel.card.buttons.map((b) => b.label) };
-      }, C, X, TITLE),
+    const card = await until("the question card in the pane", () =>
+      inA(() => {
+        const c = document.querySelector(".openlfcp-questions .openlfcp-question");
+        return c === null ? null : { text: c.querySelector("p")?.textContent ?? "", buttons: [...c.querySelectorAll("button")].map((b) => b.textContent) };
+      }),
     240_000);
+    if (card.buttons.length === 0) throw new Error(`the card has no buttons: ${card.text}`);
     // The menu lists a section only from the host's next status: pause and resume, then the card is there.
     ax("menu", BID, "Pause syncing");
     await until("Resume syncing in the menu", () => menu().includes("Resume syncing\n"));
@@ -238,17 +242,20 @@ describe("the plugin candidate against the installed bridge", () => {
         return Object.values(port?.state()?.questions ?? {}).some((q) => q.resolved !== undefined);
       }, C),
     120_000);
+    await until("the card gone from the pane", () => inA(() => document.querySelector(".openlfcp-questions .openlfcp-question") === null), 60_000);
     if (menu().includes("Add them\n")) throw new Error("the card is still in the menu");
     return `card: ${card.text} [${card.buttons}]`;
   });
 
   scenario("SMOKE-TURN-OFF-ON", async () => {
-    if ((await drive("turnOff")) !== true) throw new Error("turnOff was refused");
+    // The pane's toggle asks in a dialog, [Turn off] confirms.
+    await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
+    await until("the Turn off dialog", () => dialogPress("Turn off"), 30_000);
     let last;
     const off = await until("the row reads Off", async () => {
       const r = (last = await row());
       // On a macOS outside the bridge's checks the line reads "uncertified", so the bridge's binding state is the Off.
-      return r.kind === "status" && r.binding === "off" && r.toggle === "off" ? r : null;
+      return r.kind === "status" && r.binding === "off" && r.toggle === "off" && (await toggleState()) === "false" ? r : null;
     }, 120_000).catch(async (e) => {
       const facts = await inA(async ({ app }, C, X) => {
         const p = app.plugins.plugins["shared-tasks"];
@@ -259,20 +266,27 @@ describe("the plugin candidate against the installed bridge", () => {
       }, C, X);
       throw new Error(`${e.message}; last: ${JSON.stringify(last)}; ${JSON.stringify(facts)}`);
     });
-    if ((await drive("turnOnAgain")) !== true) throw new Error("turnOnAgain was refused");
+    await until("the toggle pressed to turn on again", () => press("reminders:toggle"), 60_000);
     await until("the section on again", async () => {
       const r = await row();
-      return r.kind === "status" && r.binding !== "off" && r.toggle === "on";
+      return r.kind === "status" && r.binding !== "off" && r.toggle === "on" && (await toggleState()) === "true";
     }, 120_000);
     return `Off row note: ${off.notice ?? ""}`;
   });
 
   scenario("SMOKE-REMOVE", async () => {
-    if ((await drive("remove")) !== true) throw new Error("remove was refused");
-    const r = await until("the removal finishing", async () => {
-      const v = await row();
-      return v.kind === "status" && v.toggle === "locked" && (v.notice ?? "").includes("Finishing removal") ? v : null;
-    }, 120_000);
-    return `row: ${r.notice}`;
+    // "Remove from Reminders…" in the pane, [Remove] in its dialog. "Finishing removal" is the wait for the
+    // devices' approvals to be revoked: only the removed outcome passes.
+    await until("Remove from Reminders… pressed", () => press("reminders:remove"), 60_000);
+    await until("the Remove dialog", () => dialogPress("Remove"), 30_000);
+    let last;
+    await until("the removal done", async () => {
+      const v = (last = await row());
+      if (v.kind === "failed") throw new Error(v.message);
+      return v.kind === "off" && (await paneText()).includes("was removed from Reminders");
+    }, 180_000).catch(async (e) => {
+      throw new Error(`${e.message}; last: ${JSON.stringify(last)}; pane: ${await paneText()}`);
+    });
+    return `row: ${last.kind}; ${(await paneText()).slice(0, 160)}`;
   });
 });
