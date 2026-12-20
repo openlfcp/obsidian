@@ -213,8 +213,14 @@ describe("the plugin candidate against the installed bridge", () => {
       if (await press("preview:turn-on")) return true;
       why = await inA(() => document.querySelector(".openlfcp-reminders-preview")?.textContent ?? "no preview dialog");
       return false;
-    }, 120_000).catch((e) => {
-      throw new Error(`${e.message}; dialog: ${why}`);
+    }, 120_000).catch(async (e) => {
+      // What the bridge itself says (cert state and the preview's turnOn), to tell a bridge gate from the plugin's.
+      const gate = await inA(async ({ app }, c) => {
+        const st = (await app.plugins.plugins["shared-tasks"].deviceService().controlPort(c))?.state();
+        const b = Object.values(st?.bindings ?? {})[0];
+        return JSON.stringify({ cert: st?.service?.cert, turnOn: b?.preview?.turnOn, blocked: b?.preview?.blocked });
+      }, C).catch((x) => String(x));
+      throw new Error(`${e.message}; dialog: ${why}; bridge: ${gate}`);
     });
     const on = await until("the section on", async () => {
       const r = await row();
