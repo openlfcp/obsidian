@@ -1881,10 +1881,17 @@ export class DeviceService {
           this.#controlsOpened = true;
         }
         const runtime = this.#runtime();
-        return [...this.#controlNames.keys()].flatMap((c) => {
+        const ports = [...this.#controlNames.keys()].flatMap((c) => {
           const port = runtime.controlPort?.(fromHex(c) as ResourceId);
           return port === undefined ? [] : [port];
         });
+        // TEMP-DEBUG
+        await runtime.localState.update("reminders-debug-controls", () => ({
+          opened: this.#controlsOpened,
+          names: this.#controlNames.size,
+          ports: ports.length,
+        }));
+        return ports;
       },
       identity: async () => {
         const I = await this.identity();

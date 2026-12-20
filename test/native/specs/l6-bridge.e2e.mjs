@@ -322,7 +322,8 @@ describe("the plugin candidate against the installed bridge", () => {
         const bridges = (await p.deviceService().bridges().catch((x) => `threw ${x?.message}`)).map?.((b) => ({ c: b.c.slice(0, 8), name: b.name })) ?? "threw";
         const debug = await p.runtime.localState.get("reminders-debug-revoke"); // TEMP-DEBUG
         const dstep = await p.runtime.localState.get("reminders-debug-step"); // TEMP-DEBUG
-        return { dstep, debug, C: C.slice(0, 8), bridges, lifecycle: st?.lifecycle, approvals, journal, tick, devices, after, sec, rows };
+        const dctl = await p.runtime.localState.get("reminders-debug-controls"); // TEMP-DEBUG
+        return { dctl, dstep, debug, C: C.slice(0, 8), bridges, lifecycle: st?.lifecycle, approvals, journal, tick, devices, after, sec, rows };
       }, C).catch((x) => `facts: ${x.message}`);
       throw new Error(`${e.message}; last: ${JSON.stringify(last)}; pane: ${await paneText()}; ${JSON.stringify(facts, (_k, v) => (typeof v === "bigint" ? String(v) : v instanceof Uint8Array ? Buffer.from(v).toString("hex").slice(0, 16) : v))}`);
     });
