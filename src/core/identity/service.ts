@@ -1881,17 +1881,10 @@ export class DeviceService {
           this.#controlsOpened = true;
         }
         const runtime = this.#runtime();
-        const ports = [...this.#controlNames.keys()].flatMap((c) => {
+        return [...this.#controlNames.keys()].flatMap((c) => {
           const port = runtime.controlPort?.(fromHex(c) as ResourceId);
           return port === undefined ? [] : [port];
         });
-        // TEMP-DEBUG
-        (window as unknown as Record<string, unknown>).__dbgControls = {
-          opened: this.#controlsOpened,
-          names: this.#controlNames.size,
-          ports: ports.length,
-        };
-        return ports;
       },
       identity: async () => {
         const I = await this.identity();

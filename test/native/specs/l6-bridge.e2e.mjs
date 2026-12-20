@@ -320,12 +320,22 @@ describe("the plugin candidate against the installed bridge", () => {
         const sec = Object.entries(st?.approvals ?? {}).filter(([, a]) => a.role === "section").map(([k, a]) => ({ ref: k.slice(0, 8), a, creators: port.creatorsOf("approvals", k) }));
         const rows = typeof list === "string" ? list : (list.rows ?? list.devices ?? []);
         const bridges = (await p.deviceService().bridges().catch((x) => `threw ${x?.message}`)).map?.((b) => ({ c: b.c.slice(0, 8), name: b.name })) ?? "threw";
-        const debug = await p.runtime.localState.get("reminders-debug-revoke"); // TEMP-DEBUG
-        const dstep = await p.runtime.localState.get("reminders-debug-step"); // TEMP-DEBUG
-        const dctl = window.__dbgControls; // TEMP-DEBUG
-        return { dctl, dstep, debug, C: C.slice(0, 8), bridges, lifecycle: st?.lifecycle, approvals, journal, tick, devices, after, sec, rows };
+        // The tick above saw only the controls the service had named by then; bridges() reads the roster (as
+        // the Devices pane does). A tick that acts only after it points at the plugin's control list, not at
+        // the SDK's refusals (controlRevocationTargets is not reachable from here).
+        await p.deviceService().bridgeRevocations().tick().catch((x) => { tick = `threw ${x?.message}`; });
+        const afterBridges = await p.runtime.localState.get("reminders-revocations");
+        const approvalsAfter = Object.entries((await p.deviceService().controlPort(C))?.state()?.approvals ?? {}).map(([k, a]) => `${k.slice(0, 8)}:${a.role}:${a.revoked ? "revoked" : "live"}`);
+        const late = afterBridges !== null && afterBridges !== undefined && after === null;
+        const diagnosis = late
+          ? "the revocation tick journaled nothing until bridges() had named the control: DeviceService.bridgeRevocations controls() lists no control (the roster names are read once, #controlsOpened)"
+          : `no revocation journaled even after bridges(): approvals ${approvalsAfter}`;
+        return { C: C.slice(0, 8), bridges, lifecycle: st?.lifecycle, approvals, journal, tick, devices, after, afterBridges, sec, rows, diagnosis };
       }, C).catch((x) => `facts: ${x.message}`);
-      throw new Error(`${e.message}; last: ${JSON.stringify(last)}; pane: ${await paneText()}; ${JSON.stringify(facts, (_k, v) => (typeof v === "bigint" ? String(v) : v instanceof Uint8Array ? Buffer.from(v).toString("hex").slice(0, 16) : v))}`);
+      const dump = JSON.stringify(facts, (_k, v) => (typeof v === "bigint" ? String(v) : v instanceof Uint8Array ? Buffer.from(v).toString("hex").slice(0, 16) : v));
+      console.log(`SMOKE-REMOVE facts: ${dump}`);
+      // The verdict keeps the last 800 characters: the diagnosis goes last.
+      throw new Error(`${e.message}; last: ${JSON.stringify(last)}; pane: ${await paneText()}; diagnosis: ${facts?.diagnosis ?? dump}`);
     });
     return `row: ${last.kind}; ${(await paneText()).slice(0, 160)}`;
   });
