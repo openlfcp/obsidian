@@ -10,7 +10,7 @@
 //   SMOKE-QUESTION-ANSWER  a person adds 11 reminders (over the import limit): the plugin shows the
 //                          question, "Add them" is pressed in the bridge's menu, the question resolves
 //   SMOKE-TURN-OFF-ON      Turn off (the row reads Off), then Turn on again
-//   SMOKE-REMOVE           Remove: the bridge finishes it, the revocation completes, the row reads removed
+//   SMOKE-REMOVE           Turn off, then Remove: the bridge finishes it, the revocation completes, the row reads removed
 import { execFileSync } from "node:child_process";
 import { restartableServer } from "../peer.bundle.mjs";
 import { ax, BID, person, scenario, until } from "./support/l6.mjs";
@@ -290,6 +290,10 @@ describe("the plugin candidate against the installed bridge", () => {
   scenario("SMOKE-REMOVE", async () => {
     // "Remove from Reminders…" in the pane, [Remove] in its dialog. "Finishing removal" is the wait for the
     // devices' approvals to be revoked: only the removed outcome passes.
+    // The pane offers Remove only for an Off (or needs-attention) section: it is turned off first.
+    await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
+    await until("the Turn off dialog", () => dialogPress("Turn off"), 30_000);
+    await until("the section off", async () => (await row()).binding === "off", 120_000);
     await until("Remove from Reminders… pressed", () => press("reminders:remove"), 60_000).catch(async (e) => {
       const keys = await inA(() => [...document.querySelectorAll("[data-pane-key]")].map((x) => `${x.dataset.paneKey}${x.getAttribute("aria-disabled") === "true" ? "(disabled)" : ""}`));
       const ops = await inA(async ({ app }, C) => (await app.plugins.plugins["shared-tasks"].deviceService().controlPort(C))?.state()?.service?.ops, C);
