@@ -233,7 +233,7 @@ describe("the plugin candidate against the installed bridge", () => {
     ax("menu", BID, "Add them");
     await until("the question resolved in C", () =>
       inA(async ({ app }, C) => {
-        const port = await app.plugins.plugins["shared-tasks"].deviceService().controlPort(Uint8Array.from(Buffer.from(C, "hex")));
+        const port = await app.plugins.plugins["shared-tasks"].deviceService().controlPort(C);
         return Object.values(port?.state()?.questions ?? {}).some((q) => q.resolved !== undefined);
       }, C),
     120_000);
@@ -243,10 +243,13 @@ describe("the plugin candidate against the installed bridge", () => {
 
   scenario("SMOKE-TURN-OFF-ON", async () => {
     if ((await drive("turnOff")) !== true) throw new Error("turnOff was refused");
+    let last;
     const off = await until("the row reads Off", async () => {
-      const r = await row();
+      const r = (last = await row());
       return r.kind === "status" && r.line === "off" && r.toggle === "off" ? r : null;
-    }, 120_000);
+    }, 120_000).catch((e) => {
+      throw new Error(`${e.message}; last: ${JSON.stringify(last)}`);
+    });
     if ((await drive("turnOnAgain")) !== true) throw new Error("turnOnAgain was refused");
     await until("the section on again", async () => {
       const r = await row();
