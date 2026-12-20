@@ -330,6 +330,39 @@ export class BridgeRevocations {
         ...controlRevocationTargets({ root: I.root, identity: I.state, control: port, cause: k })
           .targets,
       );
+    // TEMP-DEBUG (E-054.3, remove before the final commit)
+    try {
+      const dbg: unknown[] = [];
+      for (const k of causes) {
+        const r = controlRevocationTargets({ root: I.root, identity: I.state, control: port, cause: k });
+        dbg.push({
+          cause: k.kind,
+          lifecycle: JSON.stringify(state.lifecycle, (_k, v) => (typeof v === "bigint" ? String(v) : v)),
+          targets: r.targets.length,
+          refused: r.refused,
+          approvals: Object.entries(state.approvals).map(([ref, a]) => {
+            const P = principalOfRef(ref);
+            const d = P === undefined ? undefined : I.state.devices.get(toHex(P));
+            return {
+              ref: ref.slice(0, 8),
+              role: a.role,
+              revoked: a.revoked === true,
+              generation: String(a.generation),
+              certDigest: a.certDigest,
+              bound: d !== undefined,
+              kind: d?.kind,
+              leaf: d?.chain?.leaf === undefined ? null : toBase64url(d.chain.leaf.payloadDigest),
+              issued: [...I.state.devices.values()].some((o) =>
+                P !== undefined && o.issuers.some((e) => toHex(e) === toHex(P)),
+              ),
+            };
+          }),
+        });
+      }
+      await this.#put("reminders-debug-revoke", "last", dbg as never);
+    } catch (x) {
+      await this.#put("reminders-debug-revoke", "last", { error: String(x) } as never);
+    }
     const order = [...targets].sort((a, b) => Number(isBase(state, a)) - Number(isBase(state, b)));
     const journal = await this.#all<Revocation>(REVOCATIONS_KEY);
     for (const P of order) {
