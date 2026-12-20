@@ -247,8 +247,15 @@ describe("the plugin candidate against the installed bridge", () => {
     const off = await until("the row reads Off", async () => {
       const r = (last = await row());
       return r.kind === "status" && r.line === "off" && r.toggle === "off" ? r : null;
-    }, 120_000).catch((e) => {
-      throw new Error(`${e.message}; last: ${JSON.stringify(last)}`);
+    }, 120_000).catch(async (e) => {
+      const facts = await inA(async ({ app }, C, X) => {
+        const p = app.plugins.plugins["shared-tasks"];
+        const ref = Buffer.from(X, "hex").toString("base64url");
+        const asked = (await p.runtime.localState.get("reminders-section-requests"))?.[`${C}:${ref}`];
+        const st = (await p.deviceService().controlPort(C))?.state();
+        return { life: asked?.life, event: st?.events?.[asked?.life?.rid], binding: st?.bindings?.[ref]?.state };
+      }, C, X);
+      throw new Error(`${e.message}; last: ${JSON.stringify(last)}; ${JSON.stringify(facts)}`);
     });
     if ((await drive("turnOnAgain")) !== true) throw new Error("turnOnAgain was refused");
     await until("the section on again", async () => {
