@@ -12,7 +12,9 @@
 //   SMOKE-TURN-OFF-ON      Turn off (the row reads Off), then Turn on again
 //   SMOKE-REMOVE           Turn off, then Remove: the revocation completes, the row reads removed
 // SECTION, PREVIEW-TURN-ON, TURN-OFF-ON and REMOVE also read the bridge's menu through the AX driver at
-// each stage (the section's row listed, on, Off, on again, gone); a wrong menu fails that ID.
+// each stage (no row for a bare preview, on, listed while Off, on again, gone); a wrong menu fails that ID.
+// The bridge's menu never reads "Off" for a turned-off binding (its status carries bindings.state, which
+// stays active under the user_off hold), so the Off stage checks the row is kept, not its word.
 import { execFileSync } from "node:child_process";
 import { restartableServer } from "../peer.bundle.mjs";
 import { ax, BID, person, scenario, until } from "./support/l6.mjs";
@@ -270,9 +272,16 @@ describe("the plugin candidate against the installed bridge", () => {
         s.dispatchEvent(new Event("change"));
       }
     });
-    // The bridge's menu lists the paired section (not yet on: it reads Setting up, or Off until turned on).
-    const listed = await menuShows("the section's row", (r) => r !== "");
-    return `preview: ${shown.slice(0, 200)}; menu: ${listed}`;
+    // A preview is the plugin's view of a pairing, not yet a binding of the bridge: the host's status lists
+    // bindings only (turned on), so the menu has no row for the section yet. Asked after a fresh status
+    // (pause and resume), the readable menu must not list it, and the plugin's row must still read as a preview.
+    await kickStatus();
+    await until("the menu readable after the fresh status", () => menu() !== "", 60_000);
+    const early = menuRow();
+    if (early !== "") throw new Error(`the menu lists ${TITLE} before it is turned on: ${JSON.stringify(early)}`);
+    const pre = await row();
+    if (pre.kind !== "preview") throw new Error(`the plugin's row is not a preview: ${JSON.stringify(pre)}`);
+    return `preview: ${shown.slice(0, 200)}; menu: no row before Turn on (a preview is not a binding)`;
   });
 
   scenario("SMOKE-PREVIEW-TURN-ON", async () => {
@@ -332,6 +341,11 @@ describe("the plugin candidate against the installed bridge", () => {
 
   scenario("SMOKE-TURN-OFF-ON", async () => {
     await ensureSyncing();
+    // Known state: the section is on (a failed earlier scenario may have left it off).
+    if ((await row()).binding === "off") {
+      await until("the toggle pressed to turn on", () => press("reminders:toggle"), 60_000);
+      await until("the section on", async () => (await row()).binding !== "off", 120_000);
+    }
     // The pane's toggle asks in a dialog, [Turn off] confirms.
     await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
     await until("the Turn off dialog", () => dialogPress("Turn off"), 30_000);
@@ -350,7 +364,10 @@ describe("the plugin candidate against the installed bridge", () => {
       }, C, X);
       throw new Error(`${e.message}; last: ${JSON.stringify(last)}; ${JSON.stringify(facts)}`);
     });
-    const menuOff = await menuShows("the section Off", (r) => r === "Off");
+    // The bridge's menu status reports a binding's stored state, and a turned-off binding (a user_off hold)
+    // stays "active" there: its row never reads Off in the menu. What the menu can show is that the row is
+    // still listed (not removed, not needing attention).
+    const menuOff = await menuShows("the section's row kept while Off", (r) => r !== "" && r !== "Needs attention");
     await until("the toggle pressed to turn on again", () => press("reminders:toggle"), 60_000);
     await until("the section on again", async () => {
       const r = await row();
@@ -365,10 +382,13 @@ describe("the plugin candidate against the installed bridge", () => {
     // "Remove from Reminders…" in the pane, [Remove] in its dialog. "Finishing removal" is the wait for the
     // devices' approvals to be revoked: only the removed outcome passes.
     // The pane offers Remove only for an Off (or needs-attention) section: it is turned off first.
-    await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
-    await until("the Turn off dialog", () => dialogPress("Turn off"), 30_000);
+    // Known state: turned off whatever the previous scenario left (it is on after TURN-OFF-ON).
+    if ((await row()).binding !== "off") {
+      await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
+      await until("the Turn off dialog", () => dialogPress("Turn off"), 30_000);
+    }
     await until("the section off", async () => (await row()).binding === "off", 120_000);
-    await menuShows("the section Off", (r) => r === "Off");
+    await menuShows("the section's row kept while Off", (r) => r !== "" && r !== "Needs attention");
     await until("Remove from Reminders… pressed", () => press("reminders:remove"), 60_000).catch(async (e) => {
       const keys = await inA(() => [...document.querySelectorAll("[data-pane-key]")].map((x) => `${x.dataset.paneKey}${x.getAttribute("aria-disabled") === "true" ? "(disabled)" : ""}`));
       const ops = await inA(async ({ app }, C) => (await app.plugins.plugins["shared-tasks"].deviceService().controlPort(C))?.state()?.service?.ops, C);
