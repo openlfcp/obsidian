@@ -10,7 +10,7 @@
 //   SMOKE-QUESTION-ANSWER  a person adds 11 reminders (over the import limit): the plugin shows the
 //                          question, "Add them" is pressed in the bridge's menu, the question resolves
 //   SMOKE-TURN-OFF-ON      Turn off (the row reads Off), then Turn on again
-//   SMOKE-REMOVE           Turn off, then Remove: the revocation completes, the row reads removed (pending the plugin fix: recorded, not gated)
+//   SMOKE-REMOVE           Turn off, then Remove: the revocation completes, the row reads removed
 import { execFileSync } from "node:child_process";
 import { restartableServer } from "../peer.bundle.mjs";
 import { ax, BID, person, scenario, until } from "./support/l6.mjs";
@@ -286,9 +286,7 @@ describe("the plugin candidate against the installed bridge", () => {
     return `Off row note: ${off.notice ?? ""}`;
   });
 
-  // Pending the plugin fix (the revocation tick does not list the control): the real result is recorded,
-  // the run does not fail on it, and the gate (native.yml "Per-ID results (L6)") does not require it.
-  scenario("SMOKE-REMOVE", { pending: "plugin fix for Remove" }, async () => {
+  scenario("SMOKE-REMOVE", async () => {
     // "Remove from Reminders…" in the pane, [Remove] in its dialog. "Finishing removal" is the wait for the
     // devices' approvals to be revoked: only the removed outcome passes.
     // The pane offers Remove only for an Off (or needs-attention) section: it is turned off first.
@@ -307,7 +305,7 @@ describe("the plugin candidate against the installed bridge", () => {
       if (v.kind === "failed") throw new Error(v.message);
       return v.kind === "off" && (await paneText()).includes("was removed from Reminders");
     }, 180_000).catch(async (e) => {
-      // The real outcome, with what the pane and the row showed: no workaround, no bridges() call.
+      // The real outcome, with what the pane and the row showed: no workaround, no bridges() call, no Devices pane.
       throw new Error(`${e.message}; last: ${JSON.stringify(last)}; pane: ${await paneText()}`);
     });
     return `row: ${last.kind}; ${(await paneText()).slice(0, 160)}`;

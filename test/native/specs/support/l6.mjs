@@ -64,10 +64,9 @@ export async function until(what, fn, timeout = 120_000) {
 
 /**
  * A mocha test that records its scenario ID: `pass` with the note `body` returns, or `fail` with the
- * error (the test fails too: no known-failing, no retry; `opts.pending` names an expected failure that is recorded but does not fail the test). The file is written whichever way it ends.
+ * error (the test fails too: no known-failing, no retry). The file is written whichever way it ends.
  */
-export function scenario(id, opts, body) {
-  if (body === undefined) [opts, body] = [{}, opts];
+export function scenario(id, body) {
   it(id, async () => {
     const dir = l6Env().results;
     mkdirSync(dir, { recursive: true });
@@ -76,9 +75,6 @@ export function scenario(id, opts, body) {
       write("pass", (await body()) ?? "ok");
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      // `pending`: an expected failure awaiting a fix elsewhere. The file keeps the real `fail` and its
-      // evidence, labelled; the test does not fail. Not a known-failing entry, and no gate counts it.
-      if (opts.pending !== undefined) return void write("fail", `PENDING (${opts.pending}): ${msg}`);
       write("fail", msg);
       throw e;
     }
