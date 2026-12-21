@@ -97,23 +97,53 @@ const menuRow = () => {
   return new RegExp(`^\\s*${TITLE} · (.+?)\\s*$`, "m").exec(text)?.[1] ?? "";
 };
 
+/** Whether the bridge menu lists the item `title` (as its own line); false for an unreadable menu. */
+const menuHas = (title) => menu().split("\n").some((l) => l.trim() === title);
+
+/** Presses a menu item once the menu lists it (the menu refreshes after the host's state changes, not at once). */
+const pressWhenListed = async (title, timeout = 60_000) => {
+  await until(`${title} in the menu`, () => menuHas(title), timeout);
+  ax("menu", BID, title);
+};
+
+/**
+ * Prompts the host for a fresh status: Pause syncing, then Resume syncing once the menu has refreshed to list
+ * it, then waits for the menu to list Pause syncing again. Resume always follows a pause that went through,
+ * so a failure never leaves the bridge paused for the next scenario.
+ */
+const kickStatus = async () => {
+  await pressWhenListed("Pause syncing");
+  try {
+    await until("Resume syncing in the menu", () => menuHas("Resume syncing"), 60_000);
+  } finally {
+    // The pause went through (or the menu never showed it): resume whenever the menu offers it.
+    if (menuHas("Resume syncing")) ax("menu", BID, "Resume syncing");
+  }
+  await until("Pause syncing back in the menu (syncing resumed)", () => menuHas("Pause syncing"), 60_000);
+};
+
+/** Known starting state for a scenario: a bridge left paused (by an earlier failure) is resumed. */
+const ensureSyncing = async () => {
+  await until("the menu readable", () => menu() !== "", 60_000);
+  if (menuHas("Resume syncing")) ax("menu", BID, "Resume syncing");
+  await until("syncing running (Pause syncing in the menu)", () => menuHas("Pause syncing"), 60_000);
+};
+
 /**
  * Waits until the bridge menu's row for the section satisfies `ok(state)` ("" = no row). The menu lists
- * sections only from the host's next status, so each miss pauses and resumes syncing to prompt one.
- * A timeout names the last row, and so fails the scenario that asked.
+ * sections only from the host's next status, so every few misses a pause and resume prompts one, each step
+ * waiting for the menu to show it. A timeout names the last row, and so fails the scenario that asked.
  */
 const menuShows = async (what, ok, timeout = 180_000) => {
   let seen = null;
   let tries = 0;
-  await until(`the bridge menu shows ${what}`, () => {
+  await until(`the bridge menu shows ${what}`, async () => {
     seen = menuRow();
     if (seen !== null && ok(seen)) return true;
-    if (++tries % 6 === 0) {
-      ax("menu", BID, "Pause syncing");
-      ax("menu", BID, "Resume syncing");
-    }
+    if (++tries % 6 === 0) await kickStatus();
     return false;
-  }, timeout).catch((e) => {
+  }, timeout).catch(async (e) => {
+    await ensureSyncing().catch(() => {});
     throw new Error(`${e.message}; the menu's row for ${TITLE}: ${JSON.stringify(seen)}`);
   });
   return seen;
@@ -190,6 +220,7 @@ describe("the plugin candidate against the installed bridge", () => {
   });
 
   scenario("SMOKE-SECTION", async () => {
+    await ensureSyncing();
     // The real flow: a note with a heading, "Share section", hosted; then the pane's toggle pairs it with the bridge.
     await inA(async ({ app, obsidian }, file) => {
       await app.vault.create(file, "# L6\n\n## Work\n\n- [ ] Call the plumber 📅 2026-12-20\n- [ ] Pay the rent 📅 2026-12-31\n");
@@ -242,6 +273,7 @@ describe("the plugin candidate against the installed bridge", () => {
   });
 
   scenario("SMOKE-PREVIEW-TURN-ON", async () => {
+    await ensureSyncing();
     // The dialog's own [Turn on], as a user presses it; where it stays unavailable the ID fails.
     let why = "";
     await until("[Turn on] enabled in the preview", async () => {
@@ -267,6 +299,7 @@ describe("the plugin candidate against the installed bridge", () => {
   });
 
   scenario("SMOKE-QUESTION-ANSWER", async () => {
+    await ensureSyncing();
     // A person adds 11 reminders to the section's list: more than the import limit, so the bridge asks.
     const lists = person("lists").lists ?? [];
     const list = lists.find((l) => l.title.includes(TITLE)) ?? lists[0];
@@ -280,9 +313,7 @@ describe("the plugin candidate against the installed bridge", () => {
     240_000);
     if (card.buttons.length === 0) throw new Error(`the card has no buttons: ${card.text}`);
     // The menu lists a section only from the host's next status: pause and resume, then the card is there.
-    ax("menu", BID, "Pause syncing");
-    await until("Resume syncing in the menu", () => menu().includes("Resume syncing\n"));
-    ax("menu", BID, "Resume syncing");
+    await kickStatus();
     await until("the import card in the menu", () => /\d+ new reminders in .*Add them to/.test(menu()) && menu().includes("Add them\n"), 240_000);
     ax("menu", BID, "Add them");
     await until("the question resolved in C", () =>
@@ -297,6 +328,7 @@ describe("the plugin candidate against the installed bridge", () => {
   });
 
   scenario("SMOKE-TURN-OFF-ON", async () => {
+    await ensureSyncing();
     // The pane's toggle asks in a dialog, [Turn off] confirms.
     await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
     await until("the Turn off dialog", () => dialogPress("Turn off"), 30_000);
@@ -326,6 +358,7 @@ describe("the plugin candidate against the installed bridge", () => {
   });
 
   scenario("SMOKE-REMOVE", async () => {
+    await ensureSyncing();
     // "Remove from Reminders…" in the pane, [Remove] in its dialog. "Finishing removal" is the wait for the
     // devices' approvals to be revoked: only the removed outcome passes.
     // The pane offers Remove only for an Off (or needs-attention) section: it is turned off first.
