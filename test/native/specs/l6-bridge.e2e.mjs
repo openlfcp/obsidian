@@ -11,6 +11,8 @@
 //                          question, "Add them" is pressed in the bridge's menu, the question resolves
 //   SMOKE-TURN-OFF-ON      Turn off (the row reads Off), then Turn on again
 //   SMOKE-REMOVE           Turn off, then Remove: the revocation completes, the row reads removed
+// SECTION, PREVIEW-TURN-ON, TURN-OFF-ON and REMOVE also read the bridge's menu through the AX driver at
+// each stage (the section's row listed, on, Off, on again, gone); a wrong menu fails that ID.
 import { execFileSync } from "node:child_process";
 import { restartableServer } from "../peer.bundle.mjs";
 import { ax, BID, person, scenario, until } from "./support/l6.mjs";
@@ -77,12 +79,44 @@ const paneRow = () =>
     return document.querySelector('[data-pane-key="reminders:toggle"]') !== null;
   });
 
+/** The section row's state word once the bridge binding is active (the pending preview reads "Setting up"). */
+const ACTIVE = "Up to date";
+
 const menu = () => {
   try {
     return ax("menu", BID);
   } catch {
     return ""; // not ready; asked again
   }
+};
+
+/** The state word of the section's row in the bridge menu ("Work · Off" reads "Off"), "" when the menu has no such row. */
+const menuRow = () => {
+  const text = menu();
+  if (text === "") return null; // unreadable menu: no evidence either way
+  return new RegExp(`^\\s*${TITLE} · (.+?)\\s*$`, "m").exec(text)?.[1] ?? "";
+};
+
+/**
+ * Waits until the bridge menu's row for the section satisfies `ok(state)` ("" = no row). The menu lists
+ * sections only from the host's next status, so each miss pauses and resumes syncing to prompt one.
+ * A timeout names the last row, and so fails the scenario that asked.
+ */
+const menuShows = async (what, ok, timeout = 180_000) => {
+  let seen = null;
+  let tries = 0;
+  await until(`the bridge menu shows ${what}`, () => {
+    seen = menuRow();
+    if (seen !== null && ok(seen)) return true;
+    if (++tries % 6 === 0) {
+      ax("menu", BID, "Pause syncing");
+      ax("menu", BID, "Resume syncing");
+    }
+    return false;
+  }, timeout).catch((e) => {
+    throw new Error(`${e.message}; the menu's row for ${TITLE}: ${JSON.stringify(seen)}`);
+  });
+  return seen;
 };
 
 describe("the plugin candidate against the installed bridge", () => {
@@ -202,7 +236,9 @@ describe("the plugin candidate against the installed bridge", () => {
         s.dispatchEvent(new Event("change"));
       }
     });
-    return `preview: ${shown.slice(0, 200)}`;
+    // The bridge's menu lists the paired section (not yet on: it reads Setting up, or Off until turned on).
+    const listed = await menuShows("the section's row", (r) => r !== "");
+    return `preview: ${shown.slice(0, 200)}; menu: ${listed}`;
   });
 
   scenario("SMOKE-PREVIEW-TURN-ON", async () => {
@@ -226,7 +262,8 @@ describe("the plugin candidate against the installed bridge", () => {
       if (r.kind === "failed") throw new Error(r.message);
       return r.kind === "status" && r.toggle === "on" && (await toggleState()) === "true" ? r : null;
     }, 180_000);
-    return `row: ${on.line}; pane toggle on`;
+    const menuOn = await menuShows("the section on", (r) => r === ACTIVE);
+    return `row: ${on.line}; pane toggle on; menu: ${menuOn}`;
   });
 
   scenario("SMOKE-QUESTION-ANSWER", async () => {
@@ -278,12 +315,14 @@ describe("the plugin candidate against the installed bridge", () => {
       }, C, X);
       throw new Error(`${e.message}; last: ${JSON.stringify(last)}; ${JSON.stringify(facts)}`);
     });
+    const menuOff = await menuShows("the section Off", (r) => r === "Off");
     await until("the toggle pressed to turn on again", () => press("reminders:toggle"), 60_000);
     await until("the section on again", async () => {
       const r = await row();
       return r.kind === "status" && r.binding !== "off" && r.toggle === "on" && (await toggleState()) === "true";
     }, 120_000);
-    return `Off row note: ${off.notice ?? ""}`;
+    const menuOn = await menuShows("the section on again", (r) => r === ACTIVE);
+    return `Off row note: ${off.notice ?? ""}; menu: ${menuOff}, then ${menuOn}`;
   });
 
   scenario("SMOKE-REMOVE", async () => {
@@ -293,6 +332,7 @@ describe("the plugin candidate against the installed bridge", () => {
     await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
     await until("the Turn off dialog", () => dialogPress("Turn off"), 30_000);
     await until("the section off", async () => (await row()).binding === "off", 120_000);
+    await menuShows("the section Off", (r) => r === "Off");
     await until("Remove from Reminders… pressed", () => press("reminders:remove"), 60_000).catch(async (e) => {
       const keys = await inA(() => [...document.querySelectorAll("[data-pane-key]")].map((x) => `${x.dataset.paneKey}${x.getAttribute("aria-disabled") === "true" ? "(disabled)" : ""}`));
       const ops = await inA(async ({ app }, C) => (await app.plugins.plugins["shared-tasks"].deviceService().controlPort(C))?.state()?.service?.ops, C);
@@ -308,6 +348,7 @@ describe("the plugin candidate against the installed bridge", () => {
       // The real outcome, with what the pane and the row showed: no workaround, no bridges() call, no Devices pane.
       throw new Error(`${e.message}; last: ${JSON.stringify(last)}; pane: ${await paneText()}`);
     });
-    return `row: ${last.kind}; ${(await paneText()).slice(0, 160)}`;
+    await menuShows("the entry gone", (r) => r === "");
+    return `row: ${last.kind}; menu: no entry; ${(await paneText()).slice(0, 160)}`;
   });
 });
