@@ -1007,6 +1007,8 @@ export class DeviceService {
 
   /** Roster names of the control Resources C (hex), as #openControls last read them. */
   readonly #controlNames = new Map<string, string>();
+  /** Every control Resource C (hex) of the roster, named or not: what the revocation tick acts on. */
+  readonly #controlIds = new Set<string>();
   /** A§3.5a: each C (hex) of a newer service-control profile, with its roster name. */
   readonly #newerControls = new Map<string, string | undefined>();
 
@@ -1033,6 +1035,7 @@ export class DeviceService {
         this.#newerControls.set(hex, entry.name);
       else this.#newerControls.delete(hex);
       if (entry.profile !== SERVICE_CONTROL_PROFILE_ID) continue;
+      this.#controlIds.add(hex);
       if (entry.name !== undefined) this.#controlNames.set(hex, entry.name);
       const C = fromHex(hex) as ResourceId;
       if (runtime.controlPort?.(C) !== undefined) continue;
@@ -1879,7 +1882,8 @@ export class DeviceService {
         // roster only then, and a port not open here would leave its lifecycle unacted on.
         await this.#openControls(this.#flow()).catch(() => undefined);
         const runtime = this.#runtime();
-        return [...this.#controlNames.keys()].flatMap((c) => {
+        // A C without a roster name (a section Remove from the pane) is acted on too.
+        return [...this.#controlIds].flatMap((c) => {
           const port = runtime.controlPort?.(fromHex(c) as ResourceId);
           return port === undefined ? [] : [port];
         });
