@@ -354,10 +354,11 @@ describe("the plugin candidate against the installed bridge", () => {
 
   scenario("SMOKE-QUESTION-ANSWER", async () => {
     await ensureSyncing();
+    await ensureOn();
     // A person adds 11 reminders to the section's list: more than the import limit, so the bridge asks.
     const lists = person("lists").lists ?? [];
-    const list = lists.find((l) => l.title.includes(TITLE)) ?? lists[0];
-    if (list === undefined) throw new Error("no verification list for the section");
+    const list = lists.find((l) => l.title.includes(TITLE));
+    if (list === undefined) throw new Error(`no "${TITLE}" list for the section; lists: ${JSON.stringify(lists.map((l) => l.title))}`);
     for (let i = 1; i <= 11; i++) person("create", list.id, `Human ${i}`);
     const card = await until("the question card in the pane", () =>
       inA(() => {
@@ -377,7 +378,11 @@ describe("the plugin candidate against the installed bridge", () => {
       }, C),
     120_000);
     await until("the card gone from the pane", () => inA(() => document.querySelector(".openlfcp-questions .openlfcp-question") === null), 60_000);
-    if (menu().includes("Add them\n")) throw new Error("the card is still in the menu");
+    // A readable menu that no longer lists the card; an unreadable one ("") is no evidence, so it is asked again.
+    await until("the card gone from the menu", () => {
+      const text = menu();
+      return text !== "" && !text.split("\n").some((l) => l.trim() === "Add them");
+    }, 60_000);
     return `card: ${card.text} [${card.buttons}]`;
   });
 
