@@ -14,6 +14,7 @@ import {
   revocationOf,
 } from "@openlfcp/wire";
 import { afterEach, expect, it, vi } from "vitest";
+import { SERVICE_CONTROL_PROFILE_ID } from "../../../src/core/collab/profiles";
 import {
   BridgeRevocations,
   baseConflict,
@@ -22,9 +23,9 @@ import {
   REFUSALS_KEY,
   REVOCATIONS_KEY,
 } from "../../../src/core/identity/bridge-revocation";
-import { SDK_IDENTITY_FLOWS } from "../../../src/core/identity/flows";
+import { type IdentityFlows, SDK_IDENTITY_FLOWS } from "../../../src/core/identity/flows";
 import { SectionPairings } from "../../../src/core/identity/section-pairing";
-import { DeviceWorld, type Installation, pair } from "../../support/device-world";
+import { DeviceWorld, type Installation, pair, WORLD_URL } from "../../support/device-world";
 import { FakeControl } from "../../support/fake-control";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -104,9 +105,9 @@ const revokedInI = (I: ResourceId): string[] =>
     );
 
 /** A (root) with a device list, a personal device B, section X, and C. */
-async function setup() {
+async function setup(flows: Partial<IdentityFlows> = {}, C: ResourceId = randomId()) {
   world = new DeviceWorld();
-  const a = await world.installation();
+  const a = await world.installation(flows);
   const X = await a.section("Home");
   const Y = await a.section("Work");
   const personal = await a.service.startSession("Mac");
@@ -115,7 +116,6 @@ async function setup() {
   await pair(a, b);
   const I = await a.service.identity();
   if (I === undefined) throw new Error("no device list");
-  const C = randomId();
   const control = new FakeControl(C, idOf(a));
   return {
     a,
@@ -494,4 +494,37 @@ it("r2-1: OPERATION_ID_REUSED on approval.revoke is a failure said with its text
   const d = await r.anyway(w.control);
   expect(d?.state).toBe("failed");
   expect(d?.message).toMatch(/OPERATION_ID_REUSED/);
+});
+
+it("Remove from the pane revokes the section's approval though the Devices pane never opened (E-054c-2)", async () => {
+  // C is in the roster without a name, as a section Remove finds it: the tick must still act on it.
+  const C = randomId();
+  const unnamed: Partial<IdentityFlows> = {
+    loadIdentityDocument: async (o) => {
+      const r = await SDK_IDENTITY_FLOWS.loadIdentityDocument(o);
+      const roster = o.doc.roster.bind(o.doc);
+      Object.assign(o.doc, {
+        roster: () =>
+          new Map([
+            ...roster(),
+            [
+              toBase64url(C),
+              { profile: SERVICE_CONTROL_PROFILE_ID, coordinator: WORLD_URL },
+            ] as never,
+          ]),
+      });
+      return r;
+    },
+  };
+  const w = await setup(unnamed, C);
+  vi.spyOn(w.a.runtime, "controlPort").mockImplementation((R) =>
+    toHex(R) === toHex(C) ? w.control : undefined,
+  );
+  const { bridge, ref, generation } = await connect(w, w.control);
+  // Remove: the bridge's lifecycle names the section; bridges() is never called.
+  lifecycle(w.control, w.X, generation);
+  await w.a.service.bridgeRevocations().tick();
+  expect(w.control.data.approvals[ref]?.revoked).toBe(true);
+  expect(revokedInI(w.I)).toEqual([toHex(idOf(bridge))]);
+  expect(await w.a.runtime.localState.get(REVOCATIONS_KEY)).toEqual({});
 });
