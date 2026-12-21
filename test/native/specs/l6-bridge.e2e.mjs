@@ -12,7 +12,9 @@
 //   SMOKE-TURN-OFF-ON      Turn off (the row reads Off), then Turn on again
 //   SMOKE-REMOVE           Turn off, then Remove: the revocation completes, the row reads removed
 // SECTION, PREVIEW-TURN-ON, TURN-OFF-ON and REMOVE also read the bridge's menu through the AX driver at
-// each stage (the section's row listed, on, Off, on again, gone); a wrong menu fails that ID.
+// each stage (no row for a bare preview, on, listed while Off, on again, gone); a wrong menu fails that ID.
+// The bridge's menu never reads "Off" for a turned-off binding (its status carries bindings.state, which
+// stays active under the user_off hold), so the Off stage checks the row is kept, not its word.
 import { execFileSync } from "node:child_process";
 import { restartableServer } from "../peer.bundle.mjs";
 import { ax, BID, person, scenario, until } from "./support/l6.mjs";
@@ -90,33 +92,150 @@ const menu = () => {
   }
 };
 
-/** The state word of the section's row in the bridge menu ("Work · Off" reads "Off"), "" when the menu has no such row. */
+/**
+ * The state word of the section's row in the bridge menu ("Work · Off" reads "Off"), "" when the menu has no such row.
+ * The row carries the Reminders list's title, which in certification test mode is "LFCP Verify · Work" ("LFCP Verify · Work · Off").
+ */
 const menuRow = () => {
   const text = menu();
   if (text === "") return null; // unreadable menu: no evidence either way
-  return new RegExp(`^\\s*${TITLE} · (.+?)\\s*$`, "m").exec(text)?.[1] ?? "";
+  return new RegExp(`^\\s*(?:[^·\\n]+ · )?${TITLE} · ([^·]+?)\\s*$`, "m").exec(text)?.[1] ?? "";
+};
+
+/** Whether the bridge menu lists the item `title` (as its own line); false for an unreadable menu. */
+const menuHas = (title) => menu().split("\n").some((l) => l.trim() === title);
+
+/** Presses a menu item once the menu lists it (the menu refreshes after the host's state changes, not at once). */
+const pressWhenListed = async (title, timeout = 60_000) => {
+  await until(`${title} in the menu`, () => menuHas(title), timeout);
+  ax("menu", BID, title);
+};
+
+/**
+ * Prompts the host for a fresh status: Pause syncing, then Resume syncing once the menu has refreshed to list
+ * it, then waits for the menu to list Pause syncing again. Resume always follows a pause that went through,
+ * so a failure never leaves the bridge paused for the next scenario.
+ */
+const kickStatus = async () => {
+  await pressWhenListed("Pause syncing");
+  try {
+    await until("Resume syncing in the menu", () => menuHas("Resume syncing"), 60_000);
+  } finally {
+    // The pause went through (or the menu never showed it): resume whenever the menu offers it.
+    if (menuHas("Resume syncing")) ax("menu", BID, "Resume syncing");
+  }
+  await until("Pause syncing back in the menu (syncing resumed)", () => menuHas("Pause syncing"), 60_000);
+};
+
+/** Known starting state for a scenario: a bridge left paused (by an earlier failure) is resumed. */
+const ensureSyncing = async () => {
+  await until("the menu readable", () => menu() !== "", 60_000);
+  if (menuHas("Resume syncing")) ax("menu", BID, "Resume syncing");
+  await until("syncing running (Pause syncing in the menu)", () => menuHas("Pause syncing"), 60_000);
 };
 
 /**
  * Waits until the bridge menu's row for the section satisfies `ok(state)` ("" = no row). The menu lists
- * sections only from the host's next status, so each miss pauses and resumes syncing to prompt one.
- * A timeout names the last row, and so fails the scenario that asked.
+ * sections only from the host's next status, so every few misses a pause and resume prompts one, each step
+ * waiting for the menu to show it. A timeout names the last row, and so fails the scenario that asked.
  */
 const menuShows = async (what, ok, timeout = 180_000) => {
   let seen = null;
   let tries = 0;
-  await until(`the bridge menu shows ${what}`, () => {
+  await until(`the bridge menu shows ${what}`, async () => {
     seen = menuRow();
     if (seen !== null && ok(seen)) return true;
-    if (++tries % 6 === 0) {
-      ax("menu", BID, "Pause syncing");
-      ax("menu", BID, "Resume syncing");
-    }
+    if (++tries % 6 === 0) await kickStatus();
     return false;
-  }, timeout).catch((e) => {
-    throw new Error(`${e.message}; the menu's row for ${TITLE}: ${JSON.stringify(seen)}`);
+  }, timeout).catch(async (e) => {
+    await ensureSyncing().catch(() => {});
+    throw new Error(`${e.message}; the menu's row for ${TITLE}: ${JSON.stringify(seen)}; menu: ${JSON.stringify(menu())}; plugin row: ${JSON.stringify(await row().catch((x) => String(x)))}`);
   });
   return seen;
+};
+
+/**
+ * Shares the note's "Work" section (the real flow: a note with a heading, "Share section", hosted) and sets X.
+ * A no-op once X is set, so a scenario whose predecessor failed early still starts from a shared section.
+ */
+const ensureSection = async () => {
+  if (X !== undefined) return;
+  await inA(async ({ app, obsidian }, file) => {
+    const existing = app.vault.getFileByPath(file);
+    const f = existing ?? (await app.vault.create(file, "# L6\n\n## Work\n\n- [ ] Call the plumber 📅 2026-12-20\n- [ ] Pay the rent 📅 2026-12-31\n"));
+    const leaf = app.workspace.getLeaf(false);
+    await leaf.openFile(f);
+    app.workspace.setActiveLeaf(leaf, { focus: true });
+    const view = app.workspace.getActiveViewOfType(obsidian.MarkdownView);
+    view.editor.setCursor({ line: 2, ch: 0 });
+    app.commands.executeCommandById("shared-tasks:share-section");
+    let share;
+    for (let i = 0; i < 80 && share === undefined; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      share = [...document.querySelectorAll(".modal-container .modal button")].find((x) => x.textContent === "Share");
+    }
+    share.click();
+  }, FILE);
+  X = await until("the section shared and hosted", () =>
+    inA(async ({ app }, title) => {
+      const p = app.plugins.plugins["shared-tasks"];
+      for (const e of await p.runtime.registry()) {
+        if (!e.profile.includes("section") || e.localName !== title) continue;
+        const hex = Buffer.from(e.resourceId).toString("hex");
+        if ((await p.runtime.localState.get(`collab-hosting:${hex}`)) === "hosted") return hex;
+      }
+      return null;
+    }, TITLE),
+  );
+};
+
+/** The pane's toggle "Show in Reminders" pairs the section; waits for its preview dialog (which opens by itself) and picks "All tasks". */
+const openPreview = async () => {
+  await until("the pane's toggle", paneRow, 60_000);
+  await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
+  const dialog = () => inA(() => document.querySelector(".openlfcp-reminders-preview")?.textContent ?? "");
+  let last;
+  const shown = await until("the preview dialog", async () => {
+    last = await dialog();
+    return last.includes("Turn on") ? last : "";
+  }, 180_000).catch(async (e) => {
+    throw new Error(`${e.message}; dialog: ${last}; pane: ${await paneText()}; row: ${JSON.stringify(await row())}`);
+  });
+  // "All tasks": the default filter leaves out unassigned tasks without a due date.
+  await inA(() => {
+    const s = document.querySelector('.openlfcp-reminders-preview [data-pane-key="preview:filter"]');
+    if (s !== null && s.value !== "all") {
+      s.value = "all";
+      s.dispatchEvent(new Event("change"));
+    }
+  });
+  return shown;
+};
+
+/** Known state: the section is shared and the plugin holds a pairing for it (preview, on or off); a preview is opened when there is none. */
+const ensurePreview = async () => {
+  await ensureSection();
+  if ((await row()).binding === undefined) await openPreview();
+};
+
+/** Whether the section reads on in the plugin's row and pane toggle. */
+const isOn = async () => {
+  const r = await row();
+  return r.kind === "status" && r.binding !== "off" && r.toggle === "on" && (await toggleState()) === "true";
+};
+
+/** Known state: the section is on (turned on from its preview, or from Off), whatever an earlier scenario left. */
+const ensureOn = async () => {
+  await ensurePreview();
+  let pressed = false;
+  await until("the section on", async () => {
+    if (await isOn()) return true;
+    if (!pressed) {
+      const b = (await row()).binding;
+      pressed = b === "off" ? await press("reminders:toggle") : (await press("preview:turn-on")) || (await press("reminders:toggle"));
+    }
+    return false;
+  }, 240_000);
 };
 
 describe("the plugin candidate against the installed bridge", () => {
@@ -190,58 +309,25 @@ describe("the plugin candidate against the installed bridge", () => {
   });
 
   scenario("SMOKE-SECTION", async () => {
-    // The real flow: a note with a heading, "Share section", hosted; then the pane's toggle pairs it with the bridge.
-    await inA(async ({ app, obsidian }, file) => {
-      await app.vault.create(file, "# L6\n\n## Work\n\n- [ ] Call the plumber 📅 2026-12-20\n- [ ] Pay the rent 📅 2026-12-31\n");
-      const leaf = app.workspace.getLeaf(false);
-      await leaf.openFile(app.vault.getFileByPath(file));
-      app.workspace.setActiveLeaf(leaf, { focus: true });
-      const view = app.workspace.getActiveViewOfType(obsidian.MarkdownView);
-      view.editor.setCursor({ line: 2, ch: 0 });
-      app.commands.executeCommandById("shared-tasks:share-section");
-      let share;
-      for (let i = 0; i < 80 && share === undefined; i++) {
-        await new Promise((r) => setTimeout(r, 50));
-        share = [...document.querySelectorAll(".modal-container .modal button")].find((x) => x.textContent === "Share");
-      }
-      share.click();
-    }, FILE);
-    X = await until("the section shared and hosted", () =>
-      inA(async ({ app }, title) => {
-        const p = app.plugins.plugins["shared-tasks"];
-        for (const e of await p.runtime.registry()) {
-          if (!e.profile.includes("section") || e.localName !== title) continue;
-          const hex = Buffer.from(e.resourceId).toString("hex");
-          if ((await p.runtime.localState.get(`collab-hosting:${hex}`)) === "hosted") return hex;
-        }
-        return null;
-      }, TITLE),
-    );
-    // The pane's toggle "Show in Reminders" turns on the pairing; its preview dialog opens by itself.
-    await until("the pane's toggle", paneRow, 60_000);
-    await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
-    const dialog = () => inA(() => document.querySelector(".openlfcp-reminders-preview")?.textContent ?? "");
-    let last;
-    const shown = await until("the preview dialog", async () => {
-      last = await dialog();
-      return last.includes("Turn on") ? last : "";
-    }, 180_000).catch(async (e) => {
-      throw new Error(`${e.message}; dialog: ${last}; pane: ${await paneText()}; row: ${JSON.stringify(await row())}`);
-    });
-    // "All tasks": the default filter leaves out unassigned tasks without a due date.
-    await inA(() => {
-      const s = document.querySelector('.openlfcp-reminders-preview [data-pane-key="preview:filter"]');
-      if (s !== null && s.value !== "all") {
-        s.value = "all";
-        s.dispatchEvent(new Event("change"));
-      }
-    });
-    // The bridge's menu lists the paired section (not yet on: it reads Setting up, or Off until turned on).
-    const listed = await menuShows("the section's row", (r) => r !== "");
-    return `preview: ${shown.slice(0, 200)}; menu: ${listed}`;
+    await ensureSyncing();
+    await ensureSection();
+    const shown = await openPreview();
+    // A preview is the plugin's view of a pairing, not yet a binding of the bridge: the host's status lists
+    // bindings only (turned on), so the menu has no row for the section yet. Asked after a fresh status
+    // (pause and resume), the readable menu must not list it, and the plugin's binding must still be the preview.
+    await kickStatus();
+    await until("the menu readable after the fresh status", () => menu() !== "", 60_000);
+    const early = menuRow();
+    if (early !== "") throw new Error(`the menu lists ${TITLE} before it is turned on: ${JSON.stringify(early)}`);
+    const pre = await row();
+    // (The row reads "preparing" while the preview is re-asked after the pause, "preview" once shown: both are the bare pairing.)
+    if (pre.binding !== "preview") throw new Error(`the plugin's binding is not a preview: ${JSON.stringify(pre)}`);
+    return `preview: ${shown.slice(0, 200)}; menu: no row before Turn on (a preview is not a binding)`;
   });
 
   scenario("SMOKE-PREVIEW-TURN-ON", async () => {
+    await ensureSyncing();
+    await ensurePreview();
     // The dialog's own [Turn on], as a user presses it; where it stays unavailable the ID fails.
     let why = "";
     await until("[Turn on] enabled in the preview", async () => {
@@ -267,6 +353,7 @@ describe("the plugin candidate against the installed bridge", () => {
   });
 
   scenario("SMOKE-QUESTION-ANSWER", async () => {
+    await ensureSyncing();
     // A person adds 11 reminders to the section's list: more than the import limit, so the bridge asks.
     const lists = person("lists").lists ?? [];
     const list = lists.find((l) => l.title.includes(TITLE)) ?? lists[0];
@@ -280,9 +367,7 @@ describe("the plugin candidate against the installed bridge", () => {
     240_000);
     if (card.buttons.length === 0) throw new Error(`the card has no buttons: ${card.text}`);
     // The menu lists a section only from the host's next status: pause and resume, then the card is there.
-    ax("menu", BID, "Pause syncing");
-    await until("Resume syncing in the menu", () => menu().includes("Resume syncing\n"));
-    ax("menu", BID, "Resume syncing");
+    await kickStatus();
     await until("the import card in the menu", () => /\d+ new reminders in .*Add them to/.test(menu()) && menu().includes("Add them\n"), 240_000);
     ax("menu", BID, "Add them");
     await until("the question resolved in C", () =>
@@ -297,6 +382,8 @@ describe("the plugin candidate against the installed bridge", () => {
   });
 
   scenario("SMOKE-TURN-OFF-ON", async () => {
+    await ensureSyncing();
+    await ensureOn();
     // The pane's toggle asks in a dialog, [Turn off] confirms.
     await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
     await until("the Turn off dialog", () => dialogPress("Turn off"), 30_000);
@@ -315,7 +402,10 @@ describe("the plugin candidate against the installed bridge", () => {
       }, C, X);
       throw new Error(`${e.message}; last: ${JSON.stringify(last)}; ${JSON.stringify(facts)}`);
     });
-    const menuOff = await menuShows("the section Off", (r) => r === "Off");
+    // The bridge's menu status reports a binding's stored state, and a turned-off binding (a user_off hold)
+    // stays "active" there: its row never reads Off in the menu. What the menu can show is that the row is
+    // still listed (not removed, not needing attention).
+    const menuOff = await menuShows("the section's row kept while Off", (r) => r !== "" && r !== "Needs attention");
     await until("the toggle pressed to turn on again", () => press("reminders:toggle"), 60_000);
     await until("the section on again", async () => {
       const r = await row();
@@ -326,13 +416,18 @@ describe("the plugin candidate against the installed bridge", () => {
   });
 
   scenario("SMOKE-REMOVE", async () => {
+    await ensureSyncing();
     // "Remove from Reminders…" in the pane, [Remove] in its dialog. "Finishing removal" is the wait for the
     // devices' approvals to be revoked: only the removed outcome passes.
     // The pane offers Remove only for an Off (or needs-attention) section: it is turned off first.
-    await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
-    await until("the Turn off dialog", () => dialogPress("Turn off"), 30_000);
+    // Known state: turned off whatever the previous scenario left (it is on after TURN-OFF-ON).
+    await ensureOn();
+    if ((await row()).binding !== "off") {
+      await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
+      await until("the Turn off dialog", () => dialogPress("Turn off"), 30_000);
+    }
     await until("the section off", async () => (await row()).binding === "off", 120_000);
-    await menuShows("the section Off", (r) => r === "Off");
+    await menuShows("the section's row kept while Off", (r) => r !== "" && r !== "Needs attention");
     await until("Remove from Reminders… pressed", () => press("reminders:remove"), 60_000).catch(async (e) => {
       const keys = await inA(() => [...document.querySelectorAll("[data-pane-key]")].map((x) => `${x.dataset.paneKey}${x.getAttribute("aria-disabled") === "true" ? "(disabled)" : ""}`));
       const ops = await inA(async ({ app }, C) => (await app.plugins.plugins["shared-tasks"].deviceService().controlPort(C))?.state()?.service?.ops, C);
