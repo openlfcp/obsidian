@@ -141,7 +141,7 @@ start, `certification-test on`, the Accessibility driver and the person at Remin
 `SMOKE-TURN-OFF-ON`, `SMOKE-REMOVE`): `{id, status, evidence}`, the files the bridge's L6 report
 (`scripts/e2e/l6.mjs`, `verdict.mjs`) merges; the artifact `native-macos-15-<version>` holds them in
 `l6-results/`. Only `pass` counts: there is no known-failing list, no skip and no `continue-on-error`
-in this mode, and the step "Per-ID results (L6)" fails the job when an ID is missing or not `pass`.
+in this mode, all six IDs are gated, and the step "Per-ID results (L6)" fails the job when an ID is missing or not `pass`.
 
 ### Known failing
 
