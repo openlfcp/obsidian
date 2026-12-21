@@ -154,6 +154,90 @@ const menuShows = async (what, ok, timeout = 180_000) => {
   return seen;
 };
 
+/**
+ * Shares the note's "Work" section (the real flow: a note with a heading, "Share section", hosted) and sets X.
+ * A no-op once X is set, so a scenario whose predecessor failed early still starts from a shared section.
+ */
+const ensureSection = async () => {
+  if (X !== undefined) return;
+  await inA(async ({ app, obsidian }, file) => {
+    const existing = app.vault.getFileByPath(file);
+    const f = existing ?? (await app.vault.create(file, "# L6\n\n## Work\n\n- [ ] Call the plumber 📅 2026-12-20\n- [ ] Pay the rent 📅 2026-12-31\n"));
+    const leaf = app.workspace.getLeaf(false);
+    await leaf.openFile(f);
+    app.workspace.setActiveLeaf(leaf, { focus: true });
+    const view = app.workspace.getActiveViewOfType(obsidian.MarkdownView);
+    view.editor.setCursor({ line: 2, ch: 0 });
+    app.commands.executeCommandById("shared-tasks:share-section");
+    let share;
+    for (let i = 0; i < 80 && share === undefined; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      share = [...document.querySelectorAll(".modal-container .modal button")].find((x) => x.textContent === "Share");
+    }
+    share.click();
+  }, FILE);
+  X = await until("the section shared and hosted", () =>
+    inA(async ({ app }, title) => {
+      const p = app.plugins.plugins["shared-tasks"];
+      for (const e of await p.runtime.registry()) {
+        if (!e.profile.includes("section") || e.localName !== title) continue;
+        const hex = Buffer.from(e.resourceId).toString("hex");
+        if ((await p.runtime.localState.get(`collab-hosting:${hex}`)) === "hosted") return hex;
+      }
+      return null;
+    }, TITLE),
+  );
+};
+
+/** The pane's toggle "Show in Reminders" pairs the section; waits for its preview dialog (which opens by itself) and picks "All tasks". */
+const openPreview = async () => {
+  await until("the pane's toggle", paneRow, 60_000);
+  await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
+  const dialog = () => inA(() => document.querySelector(".openlfcp-reminders-preview")?.textContent ?? "");
+  let last;
+  const shown = await until("the preview dialog", async () => {
+    last = await dialog();
+    return last.includes("Turn on") ? last : "";
+  }, 180_000).catch(async (e) => {
+    throw new Error(`${e.message}; dialog: ${last}; pane: ${await paneText()}; row: ${JSON.stringify(await row())}`);
+  });
+  // "All tasks": the default filter leaves out unassigned tasks without a due date.
+  await inA(() => {
+    const s = document.querySelector('.openlfcp-reminders-preview [data-pane-key="preview:filter"]');
+    if (s !== null && s.value !== "all") {
+      s.value = "all";
+      s.dispatchEvent(new Event("change"));
+    }
+  });
+  return shown;
+};
+
+/** Known state: the section is shared and the plugin holds a pairing for it (preview, on or off); a preview is opened when there is none. */
+const ensurePreview = async () => {
+  await ensureSection();
+  if ((await row()).binding === undefined) await openPreview();
+};
+
+/** Whether the section reads on in the plugin's row and pane toggle. */
+const isOn = async () => {
+  const r = await row();
+  return r.kind === "status" && r.binding !== "off" && r.toggle === "on" && (await toggleState()) === "true";
+};
+
+/** Known state: the section is on (turned on from its preview, or from Off), whatever an earlier scenario left. */
+const ensureOn = async () => {
+  await ensurePreview();
+  let pressed = false;
+  await until("the section on", async () => {
+    if (await isOn()) return true;
+    if (!pressed) {
+      const b = (await row()).binding;
+      pressed = b === "off" ? await press("reminders:toggle") : (await press("preview:turn-on")) || (await press("reminders:toggle"));
+    }
+    return false;
+  }, 240_000);
+};
+
 describe("the plugin candidate against the installed bridge", () => {
   before(async () => {
     server = await restartableServer();
@@ -226,52 +310,8 @@ describe("the plugin candidate against the installed bridge", () => {
 
   scenario("SMOKE-SECTION", async () => {
     await ensureSyncing();
-    // The real flow: a note with a heading, "Share section", hosted; then the pane's toggle pairs it with the bridge.
-    await inA(async ({ app, obsidian }, file) => {
-      await app.vault.create(file, "# L6\n\n## Work\n\n- [ ] Call the plumber 📅 2026-12-20\n- [ ] Pay the rent 📅 2026-12-31\n");
-      const leaf = app.workspace.getLeaf(false);
-      await leaf.openFile(app.vault.getFileByPath(file));
-      app.workspace.setActiveLeaf(leaf, { focus: true });
-      const view = app.workspace.getActiveViewOfType(obsidian.MarkdownView);
-      view.editor.setCursor({ line: 2, ch: 0 });
-      app.commands.executeCommandById("shared-tasks:share-section");
-      let share;
-      for (let i = 0; i < 80 && share === undefined; i++) {
-        await new Promise((r) => setTimeout(r, 50));
-        share = [...document.querySelectorAll(".modal-container .modal button")].find((x) => x.textContent === "Share");
-      }
-      share.click();
-    }, FILE);
-    X = await until("the section shared and hosted", () =>
-      inA(async ({ app }, title) => {
-        const p = app.plugins.plugins["shared-tasks"];
-        for (const e of await p.runtime.registry()) {
-          if (!e.profile.includes("section") || e.localName !== title) continue;
-          const hex = Buffer.from(e.resourceId).toString("hex");
-          if ((await p.runtime.localState.get(`collab-hosting:${hex}`)) === "hosted") return hex;
-        }
-        return null;
-      }, TITLE),
-    );
-    // The pane's toggle "Show in Reminders" turns on the pairing; its preview dialog opens by itself.
-    await until("the pane's toggle", paneRow, 60_000);
-    await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
-    const dialog = () => inA(() => document.querySelector(".openlfcp-reminders-preview")?.textContent ?? "");
-    let last;
-    const shown = await until("the preview dialog", async () => {
-      last = await dialog();
-      return last.includes("Turn on") ? last : "";
-    }, 180_000).catch(async (e) => {
-      throw new Error(`${e.message}; dialog: ${last}; pane: ${await paneText()}; row: ${JSON.stringify(await row())}`);
-    });
-    // "All tasks": the default filter leaves out unassigned tasks without a due date.
-    await inA(() => {
-      const s = document.querySelector('.openlfcp-reminders-preview [data-pane-key="preview:filter"]');
-      if (s !== null && s.value !== "all") {
-        s.value = "all";
-        s.dispatchEvent(new Event("change"));
-      }
-    });
+    await ensureSection();
+    const shown = await openPreview();
     // A preview is the plugin's view of a pairing, not yet a binding of the bridge: the host's status lists
     // bindings only (turned on), so the menu has no row for the section yet. Asked after a fresh status
     // (pause and resume), the readable menu must not list it, and the plugin's binding must still be the preview.
@@ -287,6 +327,7 @@ describe("the plugin candidate against the installed bridge", () => {
 
   scenario("SMOKE-PREVIEW-TURN-ON", async () => {
     await ensureSyncing();
+    await ensurePreview();
     // The dialog's own [Turn on], as a user presses it; where it stays unavailable the ID fails.
     let why = "";
     await until("[Turn on] enabled in the preview", async () => {
@@ -342,11 +383,7 @@ describe("the plugin candidate against the installed bridge", () => {
 
   scenario("SMOKE-TURN-OFF-ON", async () => {
     await ensureSyncing();
-    // Known state: the section is on (a failed earlier scenario may have left it off).
-    if ((await row()).binding === "off") {
-      await until("the toggle pressed to turn on", () => press("reminders:toggle"), 60_000);
-      await until("the section on", async () => (await row()).binding !== "off", 120_000);
-    }
+    await ensureOn();
     // The pane's toggle asks in a dialog, [Turn off] confirms.
     await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
     await until("the Turn off dialog", () => dialogPress("Turn off"), 30_000);
@@ -384,6 +421,7 @@ describe("the plugin candidate against the installed bridge", () => {
     // devices' approvals to be revoked: only the removed outcome passes.
     // The pane offers Remove only for an Off (or needs-attention) section: it is turned off first.
     // Known state: turned off whatever the previous scenario left (it is on after TURN-OFF-ON).
+    await ensureOn();
     if ((await row()).binding !== "off") {
       await until("the toggle pressed", () => press("reminders:toggle"), 60_000);
       await until("the Turn off dialog", () => dialogPress("Turn off"), 30_000);
