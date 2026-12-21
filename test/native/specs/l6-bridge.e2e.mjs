@@ -92,12 +92,12 @@ const menu = () => {
 
 /**
  * The state word of the section's row in the bridge menu ("Work · Off" reads "Off"), "" when the menu has no such row.
- * The row carries the Reminders list's title, which in certification test mode is "LFCP · Work" ("LFCP · Work · Off").
+ * The row carries the Reminders list's title, which in certification test mode is "LFCP Verify · Work" ("LFCP Verify · Work · Off").
  */
 const menuRow = () => {
   const text = menu();
   if (text === "") return null; // unreadable menu: no evidence either way
-  return new RegExp(`^\\s*(?:LFCP · )?${TITLE} · ([^·]+?)\\s*$`, "m").exec(text)?.[1] ?? "";
+  return new RegExp(`^\\s*(?:[^·\\n]+ · )?${TITLE} · ([^·]+?)\\s*$`, "m").exec(text)?.[1] ?? "";
 };
 
 /** Whether the bridge menu lists the item `title` (as its own line); false for an unreadable menu. */
@@ -147,7 +147,7 @@ const menuShows = async (what, ok, timeout = 180_000) => {
     return false;
   }, timeout).catch(async (e) => {
     await ensureSyncing().catch(() => {});
-    throw new Error(`${e.message}; the menu's row for ${TITLE}: ${JSON.stringify(seen)}; menu: ${JSON.stringify(menu())}`);
+    throw new Error(`${e.message}; the menu's row for ${TITLE}: ${JSON.stringify(seen)}; menu: ${JSON.stringify(menu())}; plugin row: ${JSON.stringify(await row().catch((x) => String(x)))}`);
   });
   return seen;
 };
