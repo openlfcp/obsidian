@@ -33,6 +33,14 @@ on:
         type: boolean
         required: false
         default: false
+      bridge_run:
+        description: "L6 mode (E-054c): the openlfcp/bridge release.yml run id whose artifact release-dry-run (DMG and artifact-manifest.json) is installed; runs only specs/l6-*, on macos-15, against the plugin candidate"
+        required: false
+        default: ""
+      candidate_run:
+        description: "L6 mode: the ci.yml run id of this repository whose artifact plugin-candidate is the plugin (default: the latest successful run on this ref)"
+        required: false
+        default: ""
       perf:
         description: "Run the performance measurements (test/native/perf, LFCP-03-026) instead of the specs; never gating"
         type: boolean
@@ -54,11 +62,17 @@ jobs:
         env:
           OS_INPUT: ${{ inputs.os }}
           OBSIDIAN_INPUT: ${{ inputs.obsidian }}
+          BRIDGE_RUN: ${{ inputs.bridge_run }}
         run: |
           to_json() { tr ',' ' ' | xargs -n1 | jq -Rnc '[inputs]'; }
           os=$(printf '%s' "${OS_INPUT:-ubuntu-latest}" | to_json)
           obsidian=$(printf '%s' "${OBSIDIAN_INPUT:-1.14.4}" | to_json)
-          bad=$(jq -r '.[] | select(IN("ubuntu-latest", "macos-latest", "windows-latest") | not)' <<<"$os")
+          # L6 mode needs the installed app: macos-15 only, one Obsidian.
+          if [ -n "$BRIDGE_RUN" ]; then
+            os='["macos-15"]'
+            case "$obsidian" in *,*) echo "::error::L6 mode takes one Obsidian version"; exit 1 ;; esac
+          fi
+          bad=$(jq -r '.[] | select(IN("ubuntu-latest", "macos-latest", "macos-15", "windows-latest") | not)' <<<"$os")
           if [ -n "$bad" ] || [ "$os" = "[]" ]; then echo "::error::os: unknown or empty: $bad"; exit 1; fi
           bad=$(jq -r '.[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$") | not)' <<<"$obsidian")
           if [ -n "$bad" ] || [ "$obsidian" = "[]" ]; then echo "::error::obsidian: not a version: $bad"; exit 1; fi
@@ -144,6 +158,10 @@ jobs:
       # The live specs' server: the one built above, never a default location.
       LFCP_REQUIRE_LIVE: "1"
       # perf: wdio.conf.mjs runs test/native/perf/*.perf.mjs; raw samples go to perf-results/.
+      # L6 mode (bridge_run): the candidate plugin and the installed bridge; results per scenario ID.
+      NATIVE_L6: ${{ inputs.bridge_run != '' && '1' || '' }}
+      NATIVE_PLUGIN_DIR: ${{ github.workspace }}/plugin-candidate
+      LFCP_L6_RESULTS: ${{ github.workspace }}/l6-results
       NATIVE_PERF: ${{ inputs.perf && '1' || '' }}
       NATIVE_SHOWCASE: ${{ inputs.showcase && '1' || '' }}
       NATIVE_RELEASE_BUILD: ${{ inputs.release_build && '1' || '' }}
@@ -206,6 +224,7 @@ jobs:
           restore-keys: obsidian-${{ runner.os }}-${{ matrix.obsidian }}-
       # Without them the upgrade cases would skip; the check below fails on any skip.
       - name: Fetch the older releases the upgrade spec installs
+        if: env.NATIVE_L6 != '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -217,6 +236,41 @@ jobs:
             fi
             ls -l "$dir"
           done
+      # L6 mode: the plugin is the CI artifact (main.js, manifest.json, styles.css), checked against
+      # its SHA256SUMS, never a build of this checkout.
+      - name: The plugin candidate (L6)
+        if: env.NATIVE_L6 == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run }}
+          REF: ${{ github.ref_name }}
+        run: |
+          run="$CANDIDATE_RUN"
+          [ -n "$run" ] || run="$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch "$REF" --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+          [ -n "$run" ] || { echo "::error::no successful ci.yml run with a plugin-candidate artifact"; exit 1; }
+          gh run download "$run" -R "$GITHUB_REPOSITORY" --name plugin-candidate --dir "$NATIVE_PLUGIN_DIR"
+          (cd "$NATIVE_PLUGIN_DIR" && sha256sum -c SHA256SUMS && ls main.js manifest.json styles.css)
+          echo "candidate run $run: $(jq -r '.id + " " + .version' "$NATIVE_PLUGIN_DIR/manifest.json")" | tee -a "$GITHUB_STEP_SUMMARY"
+      # The bridge's stand scripts (main, not bridge.lock, which pins the L2 test host, nor the DMG's
+      # commit, which may predate the stand): they install the app, drive its menu, check the manifest.
+      - name: The installed bridge (L6)
+        if: env.NATIVE_L6 == '1'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRIDGE_RUN: ${{ inputs.bridge_run }}
+        run: |
+          commit="$(gh api repos/openlfcp/bridge/commits/main --jq .sha)"
+          git init -q bridge && git -C bridge fetch -q --depth 1 https://github.com/openlfcp/bridge.git "$commit"
+          git -C bridge -c advice.detachedHead=false switch -q --detach "$commit"
+          echo "bridge scripts at $commit"
+          sdk="$(jq -er .commit bridge/sdk-ts.lock)"
+          git init -q bridge-sdk-ts && git -C bridge-sdk-ts fetch -q --depth 1 https://github.com/openlfcp/sdk-ts.git "$sdk"
+          git -C bridge-sdk-ts -c advice.detachedHead=false switch -q --detach "$sdk"
+          (cd bridge && node scripts/sdk-ts-pack.mjs --checkout ../bridge-sdk-ts && pnpm install --frozen-lockfile && pnpm build)
+          gh run download "$BRIDGE_RUN" -R openlfcp/bridge --name release-dry-run --dir "$RUNNER_TEMP/dist"
+          obsidian/scripts/native-bridge-install.sh bridge "$RUNNER_TEMP/dist" "$RUNNER_TEMP/bridge-work"
+          cat "$RUNNER_TEMP/bridge-work/l6.env" >> "$GITHUB_ENV"
       - name: Build the plugin and the harness
         run: |
           node scripts/sdk-ts-pack.mjs
@@ -235,7 +289,8 @@ jobs:
         run: |
           shopt -s nullglob
           # The measurements: every perf/*.perf.mjs (wdio.conf.mjs picks them), no spec, no known-failing list.
-          if [ "$NATIVE_PERF" = "1" ] || [ "$NATIVE_SHOWCASE" = "1" ]; then
+          # L6 mode: wdio.conf.mjs picks specs/l6-*; nothing is known failing there (T§4 item 4).
+          if [ "$NATIVE_L6" = "1" ] || [ "$NATIVE_PERF" = "1" ] || [ "$NATIVE_SHOWCASE" = "1" ]; then
             : > "$RUNNER_TEMP/native-args"
             : > "$RUNNER_TEMP/known-failing"
             echo "gating=1" >> "$GITHUB_OUTPUT"
@@ -252,12 +307,16 @@ jobs:
             files=(test/native/specs/$s.e2e.mjs)
             # A name without glob characters is not expanded: check it exists.
             if [ ${#files[@]} -eq 0 ] || [ ! -f "${files[0]}" ]; then echo "::error::no spec matches '$s'"; exit 1; fi
-            selected+=("${files[@]}")
+            # The l6-* specs need the installed bridge (bridge_run): a glob leaves them out; naming only them fails.
+            kept=()
+            for f in "${files[@]}"; do case "${f##*/}" in l6-*) ;; *) kept+=("$f") ;; esac; done
+            if [ ${#kept[@]} -eq 0 ]; then echo "::error::'$s' selects only L6 specs: they need bridge_run (L6 mode)"; exit 1; fi
+            selected+=("${kept[@]}")
           done
           # Paths relative to test/native, where the harness runs WebdriverIO.
           args=()
           for f in "${selected[@]}"; do args+=("--spec" "${f#test/native/}"); done
-          if [ ${#selected[@]} -eq 0 ]; then selected=(test/native/specs/*.e2e.mjs); fi
+          if [ ${#selected[@]} -eq 0 ]; then for f in test/native/specs/*.e2e.mjs; do case "${f##*/}" in l6-*) ;; *) selected+=("$f") ;; esac; done; fi
           # Known failing specs (test/native/known-failing.txt): out of the gating run.
           : > "$RUNNER_TEMP/known-failing"
           known=0
@@ -296,6 +355,25 @@ jobs:
           fi
       # Never fails the job: each spec is reported as KNOWN FAILING (its task),
       # or, when it passed, with a warning to take it off the list.
+      # The per-ID results the bridge's L6 report merges (verdict.mjs reads <ID>.json files): every ID
+      # of the five gated specs must have passed; a missing or failed one fails the job. No continue-on-error.
+      - name: Per-ID results (L6)
+        if: env.NATIVE_L6 == '1' && !cancelled()
+        working-directory: .
+        run: |
+          rc=0
+          for id in SMOKE-CONNECT SMOKE-SECTION SMOKE-PREVIEW-TURN-ON SMOKE-QUESTION-ANSWER SMOKE-TURN-OFF-ON; do
+            f="$LFCP_L6_RESULTS/$id.json"
+            if [ -f "$f" ] && jq -e '.status == "pass"' "$f" >/dev/null; then echo "pass     $id"
+            else echo "::error::$id: ${f##*/} $(jq -r '.status + " " + .evidence' "$f" 2>/dev/null || echo missing)"; rc=1; fi
+          done
+          # SMOKE-REMOVE is reported with its real result but is not gated: it is an expected failure pending the
+          # plugin's Remove fix (its file says PENDING). It is not in known-failing.
+          f="$LFCP_L6_RESULTS/SMOKE-REMOVE.json"
+          if [ -f "$f" ]; then echo "::warning::SMOKE-REMOVE (pending the plugin fix, not gated): $(jq -r '.status + " " + .evidence' "$f")"; else echo "::warning::SMOKE-REMOVE: no result file"; fi
+          # The full L6 verdict is the bridge's: IDs of its other scenarios are not here, so it only prints.
+          node bridge/scripts/scenarios/verdict.mjs --level L6 "$LFCP_L6_RESULTS" | grep -E 'SMOKE-(CONNECT|SECTION|PREVIEW|QUESTION|TURN|REMOVE)|L6:' || [ $? -eq 1 ]
+          exit $rc
       - name: Known failing specs (not gating)
         if: ${{ !cancelled() && steps.choose.outcome == 'success' && steps.choose.outputs.known != '0' }}
         continue-on-error: true
@@ -345,6 +423,7 @@ jobs:
           path: |
             obsidian/native.log
             obsidian/known-failing.log
+            l6-results
             obsidian/screenshots
             obsidian/perf-results
           if-no-files-found: ignore

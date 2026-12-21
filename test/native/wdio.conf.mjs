@@ -37,6 +37,15 @@ const versions = (process.env.NATIVE_OBSIDIAN ?? "1.13.4,1.14.4")
   .map((v) => v.trim())
   .filter((v) => v !== "");
 
+/**
+ * NATIVE_L6=1 (E-054c, docs/devel/testing/native-harness.md "L6 mode"): only specs/l6-*.e2e.mjs, on the
+ * plugin candidate in NATIVE_PLUGIN_DIR (the CI artifact: main.js, manifest.json, styles.css), against
+ * the installed bridge app. The other specs never run in this mode, and these never run without it.
+ */
+const l6 = process.env.NATIVE_L6 === "1";
+const candidate = process.env.NATIVE_PLUGIN_DIR;
+if (l6 && (candidate === undefined || candidate === "")) throw new Error("NATIVE_L6=1 needs NATIVE_PLUGIN_DIR");
+
 export const config = {
   runner: "local",
   framework: "mocha",
@@ -48,7 +57,9 @@ export const config = {
       ? path.join(here, "perf/**/*.perf.mjs")
       : process.env.NATIVE_SHOWCASE === "1"
         ? path.join(here, "showcase/**/*.showcase.mjs")
-        : path.join(here, "specs/**/*.e2e.mjs"),
+        : l6
+          ? path.join(here, "specs/l6-*.e2e.mjs")
+          : path.join(here, "specs/!(l6-)*.e2e.mjs"),
   ],
   // One Obsidian at a time (run.mjs also refuses to start next to another).
   maxInstances: 1,
@@ -59,7 +70,7 @@ export const config = {
       installerVersion: version,
       // The plugin under test, and the ADR 0001 spike plugin (harness only).
       // Obsidian Tasks 8.4.0 (2026-08-25), installed disabled; specs/tasks-plugin enables it.
-      plugins: [
+      plugins: l6 ? [path.resolve(candidate)] : [
         path.resolve(here, "../.."),
         path.join(here, "plugins/cm-spike"),
         // LFCP-02-048 spike, installed disabled; specs/marker-hiding enables it.
@@ -74,6 +85,7 @@ export const config = {
   services: ["obsidian"],
   reporters: ["spec"],
   cacheDir,
-  mochaOpts: { ui: "bdd", timeout: 120_000 },
+  // L6: the bridge's own waits (sync, import) are minutes.
+  mochaOpts: { ui: "bdd", timeout: l6 ? 600_000 : 120_000 },
   logLevel: "warn",
 };
