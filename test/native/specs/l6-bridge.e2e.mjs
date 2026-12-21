@@ -274,13 +274,14 @@ describe("the plugin candidate against the installed bridge", () => {
     });
     // A preview is the plugin's view of a pairing, not yet a binding of the bridge: the host's status lists
     // bindings only (turned on), so the menu has no row for the section yet. Asked after a fresh status
-    // (pause and resume), the readable menu must not list it, and the plugin's row must still read as a preview.
+    // (pause and resume), the readable menu must not list it, and the plugin's binding must still be the preview.
     await kickStatus();
     await until("the menu readable after the fresh status", () => menu() !== "", 60_000);
     const early = menuRow();
     if (early !== "") throw new Error(`the menu lists ${TITLE} before it is turned on: ${JSON.stringify(early)}`);
     const pre = await row();
-    if (pre.kind !== "preview") throw new Error(`the plugin's row is not a preview: ${JSON.stringify(pre)}`);
+    // (The row reads "preparing" while the preview is re-asked after the pause, "preview" once shown: both are the bare pairing.)
+    if (pre.binding !== "preview") throw new Error(`the plugin's binding is not a preview: ${JSON.stringify(pre)}`);
     return `preview: ${shown.slice(0, 200)}; menu: no row before Turn on (a preview is not a binding)`;
   });
 
