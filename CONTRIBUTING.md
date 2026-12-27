@@ -30,12 +30,11 @@ or by email to **security@openlfcp.org**. See the organization's
 
 ## Building and testing
 
-You need Node.js 24 or later and pnpm 10. From a clean clone, with a
-clone of openlfcp/sdk-ts next to it that has the commit in `sdk-ts.lock`
-(see "The SDK pin" below):
+You need Node.js 24 or later and pnpm 10. The SDK comes from npm at the
+exact `@openlfcp/*` versions in `package.json`; only while `sdk-ts.lock`
+is present, pack it first (see "The SDK pin" below). From a clean clone:
 
 ```sh
-node scripts/sdk-ts-pack.mjs   # packs the SDK into vendor/sdk-ts/
 pnpm install --frozen-lockfile
 pnpm build       # typecheck src and bundle main.js
 pnpm lint        # Biome and the boundary check
@@ -57,8 +56,10 @@ and the README's "For developers" section. To try your build in Obsidian:
 
 ### The SDK pin
 
-Until `@openlfcp/*` 0.7.0 is on npm, the plugin builds against a commit of
-openlfcp/sdk-ts's `main`:
+The plugin takes the SDK from npm (`@openlfcp/*` 0.6.4, exact versions;
+no `sdk-ts.lock`). When a change needs an sdk-ts commit that is not on npm
+yet, `main` can build against a commit of openlfcp/sdk-ts's `main` for a
+while. While that pin is in place:
 
 - `sdk-ts.lock` names the commit, as `spec.lock` and `server.lock` do.
 - `node scripts/sdk-ts-pack.mjs [--checkout DIR]` exports that commit from
@@ -78,8 +79,9 @@ openlfcp/sdk-ts's `main`:
   `pnpm-lock.yaml` records each tarball's integrity: the lock file pins the
   commit, the pnpm lockfile its bytes. `pnpm install --frozen-lockfile`
   fails if a tarball differs.
-- CI (`ci.yml`, `native.yml`, `platform-smoke.yml`) checks out sdk-ts at
-  the commit in `sdk-ts.lock` and runs the script before `pnpm install`.
+- CI (`ci.yml`, `native.yml`, `platform-smoke.yml`) has to check out sdk-ts
+  at the commit in `sdk-ts.lock` and run the script before `pnpm install`
+  (the steps were removed with the last pin, when 0.6.4 came from npm).
 - A release is never built from the pin: `release.yml` runs
   `scripts/check-release-deps.mjs`, which refuses `sdk-ts.lock`, any
   `@openlfcp/*` dependency or devDependency that is not an exact npm
