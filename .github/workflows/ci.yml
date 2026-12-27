@@ -32,20 +32,6 @@ jobs:
           ref: refs/tags/${{ steps.spec-lock.outputs.tag }}
           path: spec
           fetch-depth: 0
-      # The TypeScript SDK: until @openlfcp/* 0.7.0 is on npm, the eight
-      # packages of openlfcp/sdk-ts at the commit in sdk-ts.lock, packed by
-      # scripts/sdk-ts-pack.mjs into vendor/sdk-ts/; pnpm-lock.yaml holds each
-      # tarball's integrity (CONTRIBUTING.md, "The SDK pin").
-      - id: sdk-ts-lock
-        run: echo "commit=$(jq -er .commit sdk-ts.lock)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-        with:
-          repository: openlfcp/sdk-ts
-          ref: ${{ steps.sdk-ts-lock.outputs.commit }}
-          path: sdk-ts
-          # Only what the packages build from (with the root files): sdk-ts's
-          # conformance fixtures have paths too long for a Windows checkout.
-          sparse-checkout: packages
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: obsidian/package.json
@@ -54,7 +40,6 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: obsidian/pnpm-lock.yaml
-      - run: node scripts/sdk-ts-pack.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
       - run: pnpm run lint
@@ -67,7 +52,7 @@ jobs:
 
   # The candidate (E-027): the three files Obsidian reads from a release
   # (main.js, manifest.json, styles.css), built from this commit with the
-  # development SDK pin, and their SHA-256 sums, as one artifact. The native
+  # SDK from npm, and their SHA-256 sums, as one artifact. The native
   # e2e, the certification run and the freeze take the plugin from here;
   # nothing is tagged or published. The files are made by
   # scripts/release-assets.mjs, so they are what a release would hold.
@@ -81,14 +66,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: obsidian
-      - id: sdk-ts-lock
-        run: echo "commit=$(jq -er .commit sdk-ts.lock)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-        with:
-          repository: openlfcp/sdk-ts
-          ref: ${{ steps.sdk-ts-lock.outputs.commit }}
-          path: sdk-ts
-          sparse-checkout: packages
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: obsidian/package.json
@@ -97,7 +74,6 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: obsidian/pnpm-lock.yaml
-      - run: node scripts/sdk-ts-pack.mjs
       - run: pnpm install --frozen-lockfile
       - name: Build the candidate files
         run: node scripts/release-assets.mjs
@@ -146,14 +122,7 @@ jobs:
         run: |
           {
             echo "server=$(jq -er .commit server.lock)"
-            echo "sdk_ts=$(jq -er .commit sdk-ts.lock)"
           } >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-        with:
-          repository: openlfcp/sdk-ts
-          ref: ${{ steps.pins.outputs.sdk_ts }}
-          path: sdk-ts
-          sparse-checkout: packages
       - uses: actions/checkout@v7
         with:
           repository: openlfcp/server
@@ -191,7 +160,6 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: obsidian/pnpm-lock.yaml
-      - run: node scripts/sdk-ts-pack.mjs
       - run: pnpm install --frozen-lockfile
       # The bridge at bridge.lock and the sdk-ts at its sdk-ts.lock, from GitHub.
       - name: Pack the bridge's test host

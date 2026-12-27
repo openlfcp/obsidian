@@ -180,17 +180,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: obsidian
-      # The TypeScript SDK at the commit in sdk-ts.lock (scripts/sdk-ts-pack.mjs).
-      - id: sdk-ts-lock
-        run: echo "commit=$(jq -er .commit sdk-ts.lock)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: openlfcp/sdk-ts
-          ref: ${{ steps.sdk-ts-lock.outputs.commit }}
-          path: sdk-ts
-          # Only what the packages build from (with the root files): sdk-ts's
-          # conformance fixtures have paths too long for a Windows checkout.
-          sparse-checkout: packages
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: lfcp-server-${{ matrix.os }}
@@ -264,16 +253,19 @@ jobs:
           git init -q bridge && git -C bridge fetch -q --depth 1 https://github.com/openlfcp/bridge.git "$commit"
           git -C bridge -c advice.detachedHead=false switch -q --detach "$commit"
           echo "bridge scripts at $commit"
-          sdk="$(jq -er .commit bridge/sdk-ts.lock)"
-          git init -q bridge-sdk-ts && git -C bridge-sdk-ts fetch -q --depth 1 https://github.com/openlfcp/sdk-ts.git "$sdk"
-          git -C bridge-sdk-ts -c advice.detachedHead=false switch -q --detach "$sdk"
-          (cd bridge && node scripts/sdk-ts-pack.mjs --checkout ../bridge-sdk-ts && pnpm install --frozen-lockfile && pnpm build)
+          # The bridge's SDK: from npm, or packed from the sdk-ts commit while its sdk-ts.lock pins one.
+          if [ -f bridge/sdk-ts.lock ]; then
+            sdk="$(jq -er .commit bridge/sdk-ts.lock)"
+            git init -q bridge-sdk-ts && git -C bridge-sdk-ts fetch -q --depth 1 https://github.com/openlfcp/sdk-ts.git "$sdk"
+            git -C bridge-sdk-ts -c advice.detachedHead=false switch -q --detach "$sdk"
+            (cd bridge && node scripts/sdk-ts-pack.mjs --checkout ../bridge-sdk-ts)
+          fi
+          (cd bridge && pnpm install --frozen-lockfile && pnpm build)
           gh run download "$BRIDGE_RUN" -R openlfcp/bridge --name release-dry-run --dir "$RUNNER_TEMP/dist"
           obsidian/scripts/native-bridge-install.sh bridge "$RUNNER_TEMP/dist" "$RUNNER_TEMP/bridge-work"
           cat "$RUNNER_TEMP/bridge-work/l6.env" >> "$GITHUB_ENV"
       - name: Build the plugin and the harness
         run: |
-          node scripts/sdk-ts-pack.mjs
           pnpm install --frozen-lockfile
           pnpm run build
           if [ "$NATIVE_RELEASE_BUILD" = "1" ]; then
