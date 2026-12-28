@@ -125,22 +125,28 @@ Do not commit the frames.
 For the L6 certification run of MVP 0.6 (T§4, E-054c) the workflow takes two more inputs:
 
 ```sh
-gh workflow run native.yml --ref main -f bridge_run=<openlfcp/bridge release.yml run id> [-f candidate_run=<ci.yml run id>]
+gh workflow run native.yml --ref main -f bridge_run=<openlfcp/bridge release.yml run id> [-f candidate_run=<ci.yml run id>] [-f runners='["macos-15","macos-26"]']
 ```
 
-`bridge_run` switches the run to L6 mode: `macos-15` only, one Obsidian version, no other spec than
+`bridge_run` switches the run to L6 mode: the arm64 runners of `runners` (`macos-15`, `macos-26`;
+default `["macos-15"]`), one Obsidian version, no other spec than
 `test/native/specs/l6-*.e2e.mjs` (and these never run without it). The plugin is not built from the
 checkout: it is the `plugin-candidate` artifact of `ci.yml` (`main.js`, `manifest.json`, `styles.css`,
 verified with its `SHA256SUMS`; `candidate_run` or the latest successful run on the ref). The bridge is
-the Dev-candidate DMG of `bridge_run`, installed the way a user does by `scripts/native-bridge-install.sh`
+the DMG artifact of `bridge_run` (`release-developer-id`, the signed candidate, else `release-dry-run`,
+the Dev candidate), installed the way a user does by `scripts/native-bridge-install.sh`
 with the stand scripts of `openlfcp/bridge` `main` (manifest check, TCC row for the shell, launchd
 start, `certification-test on`, the Accessibility driver and the person at Reminders).
 
 `l6-bridge.e2e.mjs` records one result file per scenario ID in `$LFCP_L6_RESULTS`
 (`SMOKE-CONNECT`, `SMOKE-SECTION`, `SMOKE-PREVIEW-TURN-ON`, `SMOKE-QUESTION-ANSWER`,
 `SMOKE-TURN-OFF-ON`, `SMOKE-REMOVE`): `{id, status, evidence}`, the files the bridge's L6 report
-(`scripts/e2e/l6.mjs`, `verdict.mjs`) merges; the artifact `native-macos-15-<version>` holds them in
-`l6-results/`. Only `pass` counts: there is no known-failing list, no skip and no `continue-on-error`
+(`scripts/e2e/l6.mjs`, `verdict.mjs`) merges; the artifact `native-<runner>-<version>` holds them in
+`l6-results/`, with `l6-candidate/candidate.json`: the installed candidate's `manifestSha256` and
+`artifactSliceId` (the bridge's `manifestFacts`), `arch`, `macOS`, `osBuild`, `mode`
+(`certification-test`) and `scenariosVersion`, plus the runs it came from. The bridge's `certify.yml`
+(input `obsidian_runs`, `{runner: run id}`) counts these rows only when those facts equal its own
+report's on the same runner label. Only `pass` counts: there is no known-failing list, no skip and no `continue-on-error`
 in this mode, all six IDs are gated, and the step "Per-ID results (L6)" fails the job when an ID is missing or not `pass`.
 
 ### Known failing
