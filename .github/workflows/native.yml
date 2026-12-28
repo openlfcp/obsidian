@@ -34,9 +34,13 @@ on:
         required: false
         default: false
       bridge_run:
-        description: "L6 mode (E-054c): the openlfcp/bridge release.yml run id whose artifact release-dry-run (DMG and artifact-manifest.json) is installed; runs only specs/l6-*, on macos-15, against the plugin candidate"
+        description: "L6 mode (E-054c, E-055): the openlfcp/bridge release.yml run id whose DMG artifact (release-developer-id, else release-dry-run) is installed; runs only specs/l6-*, on the runners of `runners`, against the plugin candidate"
         required: false
         default: ""
+      runners:
+        description: 'L6 mode only: JSON array of arm64 runner labels (macos-15, macos-26); ignored without bridge_run'
+        required: false
+        default: '["macos-15"]'
       candidate_run:
         description: "L6 mode: the ci.yml run id of this repository whose artifact plugin-candidate is the plugin (default: the latest successful run on this ref)"
         required: false
@@ -63,16 +67,21 @@ jobs:
           OS_INPUT: ${{ inputs.os }}
           OBSIDIAN_INPUT: ${{ inputs.obsidian }}
           BRIDGE_RUN: ${{ inputs.bridge_run }}
+          RUNNERS_INPUT: ${{ inputs.runners }}
         run: |
           to_json() { tr ',' ' ' | xargs -n1 | jq -Rnc '[inputs]'; }
           os=$(printf '%s' "${OS_INPUT:-ubuntu-latest}" | to_json)
           obsidian=$(printf '%s' "${OBSIDIAN_INPUT:-1.14.4}" | to_json)
-          # L6 mode needs the installed app: macos-15 only, one Obsidian.
+          # L6 mode needs the installed app: the arm64 runners of `runners` (the bridge's certify.yml takes
+          # each one's native-<runner>-* artifact), one Obsidian.
           if [ -n "$BRIDGE_RUN" ]; then
-            os='["macos-15"]'
+            os=$(jq -ec 'if type == "array" and length > 0 and all(type == "string") then unique else error("not a non-empty JSON array of strings") end' <<<"${RUNNERS_INPUT:-[\"macos-15\"]}") \
+              || { echo "::error::runners: $RUNNERS_INPUT"; exit 1; }
+            bad=$(jq -r '.[] | select(IN("macos-15", "macos-26") | not)' <<<"$os")
+            if [ -n "$bad" ]; then echo "::error::runners: L6 mode runs on arm64 macos-15 / macos-26 only: $bad"; exit 1; fi
             case "$obsidian" in *,*) echo "::error::L6 mode takes one Obsidian version"; exit 1 ;; esac
           fi
-          bad=$(jq -r '.[] | select(IN("ubuntu-latest", "macos-latest", "macos-15", "windows-latest") | not)' <<<"$os")
+          bad=$(jq -r '.[] | select(IN("ubuntu-latest", "macos-latest", "macos-15", "macos-26", "windows-latest") | not)' <<<"$os")
           if [ -n "$bad" ] || [ "$os" = "[]" ]; then echo "::error::os: unknown or empty: $bad"; exit 1; fi
           bad=$(jq -r '.[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$") | not)' <<<"$obsidian")
           if [ -n "$bad" ] || [ "$obsidian" = "[]" ]; then echo "::error::obsidian: not a version: $bad"; exit 1; fi
@@ -162,6 +171,8 @@ jobs:
       NATIVE_L6: ${{ inputs.bridge_run != '' && '1' || '' }}
       NATIVE_PLUGIN_DIR: ${{ github.workspace }}/plugin-candidate
       LFCP_L6_RESULTS: ${{ github.workspace }}/l6-results
+      # L6 mode: what was installed, for the bridge's certify.yml (its nativeMismatch key).
+      LFCP_L6_CANDIDATE: ${{ github.workspace }}/l6-candidate/candidate.json
       NATIVE_PERF: ${{ inputs.perf && '1' || '' }}
       NATIVE_SHOWCASE: ${{ inputs.showcase && '1' || '' }}
       NATIVE_RELEASE_BUILD: ${{ inputs.release_build && '1' || '' }}
@@ -237,6 +248,7 @@ jobs:
           run="$CANDIDATE_RUN"
           [ -n "$run" ] || run="$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch "$REF" --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
           [ -n "$run" ] || { echo "::error::no successful ci.yml run with a plugin-candidate artifact"; exit 1; }
+          echo "L6_PLUGIN_RUN=$run" >> "$GITHUB_ENV"
           gh run download "$run" -R "$GITHUB_REPOSITORY" --name plugin-candidate --dir "$NATIVE_PLUGIN_DIR"
           (cd "$NATIVE_PLUGIN_DIR" && sha256sum -c SHA256SUMS && ls main.js manifest.json styles.css)
           echo "candidate run $run: $(jq -r '.id + " " + .version' "$NATIVE_PLUGIN_DIR/manifest.json")" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -261,9 +273,55 @@ jobs:
             (cd bridge && node scripts/sdk-ts-pack.mjs --checkout ../bridge-sdk-ts)
           fi
           (cd bridge && pnpm install --frozen-lockfile && pnpm build)
-          gh run download "$BRIDGE_RUN" -R openlfcp/bridge --name release-dry-run --dir "$RUNNER_TEMP/dist"
+          # The DMG artifact the release.yml run produced: release-developer-id (signed candidate) or
+          # release-dry-run (Dev certificate); the signed one when, unexpectedly, both are there. Either way the
+          # install script checks the DMG's app against that artifact's artifact-manifest.json.
+          names="$(gh api "repos/openlfcp/bridge/actions/runs/$BRIDGE_RUN/artifacts" --paginate \
+            --jq '.artifacts[] | select(.expired | not) | .name')"
+          artifact=""
+          for n in release-developer-id release-dry-run; do
+            if grep -qxF "$n" <<<"$names"; then artifact="$n"; break; fi
+          done
+          [ -n "$artifact" ] || { echo "::error::bridge run $BRIDGE_RUN has no release-developer-id or release-dry-run artifact"; exit 1; }
+          if grep -qxF release-developer-id <<<"$names" && grep -qxF release-dry-run <<<"$names"; then
+            echo "::warning::bridge run $BRIDGE_RUN has both DMG artifacts; installing release-developer-id"
+          fi
+          echo "L6_BRIDGE_ARTIFACT=$artifact" >> "$GITHUB_ENV"
+          echo "bridge run $BRIDGE_RUN: artifact $artifact" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh run download "$BRIDGE_RUN" -R openlfcp/bridge --name "$artifact" --dir "$RUNNER_TEMP/dist"
           obsidian/scripts/native-bridge-install.sh bridge "$RUNNER_TEMP/dist" "$RUNNER_TEMP/bridge-work"
           cat "$RUNNER_TEMP/bridge-work/l6.env" >> "$GITHUB_ENV"
+      # The facts of the installed candidate that the bridge's certify.yml (scripts/certify/certify.mjs,
+      # nativeMismatch) requires to equal its own report's before these l6-results count: manifestSha256 and
+      # artifactSliceId (the bridge's own l6.mjs manifestFacts, as its stand computes them), arch, macOS,
+      # osBuild, mode, scenariosVersion. Written before the specs run, so it is kept even when they fail.
+      - name: The candidate's facts (L6)
+        if: env.NATIVE_L6 == '1'
+        working-directory: .
+        env:
+          BRIDGE_RUN: ${{ inputs.bridge_run }}
+          MATRIX_OS: ${{ matrix.os }}
+          MATRIX_OBSIDIAN: ${{ matrix.obsidian }}
+        run: |
+          arch="$(uname -m)"
+          [ "$arch" = arm64 ] || { echo "::error::L6 mode certifies arm64; $MATRIX_OS is $arch"; exit 1; }
+          facts="$(node --input-type=module -e '
+            const { pathToFileURL } = await import("node:url");
+            const { manifestFacts } = await import(pathToFileURL(process.argv[1]).href);
+            console.log(JSON.stringify(await manifestFacts(process.argv[2], process.argv[3])));
+          ' "$PWD/bridge/scripts/e2e/l6.mjs" "$RUNNER_TEMP/dist/artifact-manifest.json" "$arch")"
+          mkdir -p "$(dirname "$LFCP_L6_CANDIDATE")"
+          jq -n --argjson facts "$facts" --arg arch "$arch" \
+            --arg macOS "$(sw_vers -productVersion)" --arg osBuild "$(sw_vers -buildVersion)" \
+            --arg scenariosVersion "$(jq -er .version bridge/scenarios/scenarios-v1-auto.json)" \
+            --arg runner "$MATRIX_OS" --arg bridgeRun "$BRIDGE_RUN" --arg artifact "$L6_BRIDGE_ARTIFACT" \
+            --arg obsidian "$MATRIX_OBSIDIAN" --arg pluginRun "$L6_PLUGIN_RUN" '
+            $facts + {arch: $arch, macOS: $macOS, osBuild: $osBuild, mode: "certification-test",
+              scenariosVersion: $scenariosVersion, runner: $runner, bridgeRun: $bridgeRun,
+              bridgeArtifact: $artifact, obsidian: $obsidian, pluginCandidateRun: $pluginRun}' > "$LFCP_L6_CANDIDATE"
+          jq -e '[.manifestSha256, .artifactSliceId] | all(type == "string" and . != "")' "$LFCP_L6_CANDIDATE" >/dev/null \
+            || { echo "::error::no manifestSha256 / artifactSliceId for $arch"; cat "$LFCP_L6_CANDIDATE"; exit 1; }
+          { echo '```json'; cat "$LFCP_L6_CANDIDATE"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build the plugin and the harness
         run: |
           pnpm install --frozen-lockfile
@@ -412,6 +470,7 @@ jobs:
             obsidian/native.log
             obsidian/known-failing.log
             l6-results
+            l6-candidate
             obsidian/screenshots
             obsidian/perf-results
           if-no-files-found: ignore
