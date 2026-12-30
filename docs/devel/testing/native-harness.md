@@ -125,10 +125,10 @@ Do not commit the frames.
 For the L6 certification run of MVP 0.6 (T§4, E-054c) the workflow takes two more inputs:
 
 ```sh
-gh workflow run native.yml --ref main -f bridge_run=<openlfcp/bridge release.yml run id> [-f candidate_run=<ci.yml run id>] [-f runners='["macos-15","macos-26"]']
+gh workflow run native.yml --ref main -f bridge_run=<openlfcp/bridge release.yml run id> [-f candidate_run=<ci.yml run id>] [-f runners='["macos-15","macos-26","lfcp-macos-27"]']
 ```
 
-`bridge_run` switches the run to L6 mode: the arm64 runners of `runners` (`macos-15`, `macos-26`;
+`bridge_run` switches the run to L6 mode: the arm64 runners of `runners` (`macos-15`, `macos-26`, and the self-hosted `lfcp-macos-27`, the macOS 27 runner of the bridge certification (A§9.3a), which takes the same two jobs per label;
 default `["macos-15"]`), one Obsidian version, no other spec than
 `test/native/specs/l6-*.e2e.mjs` (and these never run without it). The plugin is not built from the
 checkout: it is the `plugin-candidate` artifact of `ci.yml` (`main.js`, `manifest.json`, `styles.css`,
