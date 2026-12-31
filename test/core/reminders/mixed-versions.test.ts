@@ -5,11 +5,13 @@
 // `section-questions.test.ts`, `test/obsidian/reminders-panel.test.ts`); this suite checks the
 // rows end to end through the driver and the questions over one C, and what the plugin writes.
 // The row for a plugin without profile `C` (<= 0.7.x, SDK without it) is the SDK's refusal
-// (`profile-unsupported`, tested in `test/core/collab/join-profile.test.ts`); its roster name is
-// written by the bridge, and this plugin only reads it back (`section-status.test.ts`).
+// (`profile-unsupported`). `test/core/collab/join-profile.test.ts` covers only the plugin's
+// response to a mocked SECTIONS refusal from `acceptInvitation`; the legacy SDK's own dispatch
+// is not exercised here. Its roster name is written by the bridge, and this plugin only reads
+// it back (`section-status.test.ts`).
 
 import { type ResourceId, toBase64url } from "@openlfcp/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { SectionPairing } from "../../../src/core/identity/section-pairing";
 import { SectionDriver } from "../../../src/core/reminders/section-driver";
 import { SectionQuestions } from "../../../src/core/reminders/section-questions";
@@ -239,12 +241,12 @@ describe("a request or an answer admission refuses", () => {
     const w = setup();
     w.control.data.bindings = {};
     w.control.refuse = { intent: "request.create", code: "FORBIDDEN_FIELD" };
+    const commit = vi.spyOn(w.control, "commit");
     await w.driver.toggle(C, X);
     expect(await w.view()).toEqual({ kind: "failed", message: COULDNT_SEND, retry: false });
-    const tried = w.control.receipts.size;
     await w.driver.sync(C, X);
     await w.driver.sync(C, X);
-    expect(w.control.receipts.size).toBe(tried);
+    expect(commit).toHaveBeenCalledTimes(1);
     expect(w.control.commits).toEqual([]);
   });
 
@@ -255,12 +257,12 @@ describe("a request or an answer admission refuses", () => {
     const card = (await w.questions.view(C, X, { section: "Work" })).card;
     if (card === undefined) throw new Error("no card");
     w.control.refuse = { intent: "answer.create", code: "FORBIDDEN_FIELD" };
+    const commit = vi.spyOn(w.control, "commit");
     await w.questions.answer(C, X, { qid: "q1", snapshotHash: card.snapshotHash }, "accept");
     const lines = (await w.questions.view(C, X, { section: "Work" })).lines;
     expect(lines.map((l) => l.text)).toEqual([COULDNT_SEND]);
-    const tried = w.control.receipts.size;
     await w.questions.flush(C, X);
-    expect(w.control.receipts.size).toBe(tried);
+    expect(commit).toHaveBeenCalledTimes(1);
   });
 });
 
