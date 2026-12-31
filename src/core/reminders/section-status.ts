@@ -186,7 +186,6 @@ export function uncertified(s: ControlService | undefined): {
 /** A§3.5a: the bridge does not run an op this plugin needs. */
 export const updateBridge = (s?: ControlService) =>
   `Update LFCP Bridge on ${macName(s)} to use this (menu → Check for Updates…)`;
-export const UPDATE_PLUGIN = "Update Shared Tasks to see this";
 export const UPDATE_PLUGIN_DETAIL =
   "Update Shared Tasks to see this. You can also answer in LFCP Bridge on your Mac.";
 
@@ -226,14 +225,15 @@ export function statusLine(f: StatusFacts): StatusLine {
   const state = b?.state;
   if (state === "needs-attention")
     return unknownAttention(b)
-      ? line("update-plugin", UPDATE_PLUGIN)
+      ? line("update-plugin", UPDATE_PLUGIN_DETAIL)
       : line("needs-attention", "Needs attention");
   if (bridge === "paused") return line("paused", `Paused on ${macName(f.service)}`);
   const cert = f.service?.cert?.state;
   if (cert !== undefined && cert !== "certified")
     return line("uncertified", uncertified(f.service).line);
   // An unknown needsAttention.code is E-025b's, with the needs-attention row.
-  if (state !== undefined && !KNOWN_STATES.has(state)) return line("update-plugin", UPDATE_PLUGIN);
+  if (state !== undefined && !KNOWN_STATES.has(state))
+    return line("update-plugin", UPDATE_PLUGIN_DETAIL);
   const ops = f.service?.protocol?.ops ?? [];
   if ((f.needs ?? []).some((op) => !ops.includes(op)))
     return line("update-bridge", `Update LFCP Bridge on ${macName(f.service)}`);
