@@ -146,7 +146,7 @@ describe("the Show in Reminders row", () => {
       ],
       [
         { binding: { ...ON, state: "renamed" } },
-        "Show in Reminders · Update Shared Tasks to see this",
+        "Show in Reminders · Update Shared Tasks to see this. You can also answer in LFCP Bridge on your Mac.",
       ],
       [{ needs: ["turn-off"] }, "Show in Reminders · Update LFCP Bridge on MacBook Air"],
     ];

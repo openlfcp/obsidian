@@ -126,7 +126,7 @@ describe("a v1+ writer (unknown fields, kind, state, code) against this plugin",
     w.control.data.bindings[REF] = { ...BINDING, state: "hibernating" };
     expect(await w.view()).toMatchObject({
       kind: "status",
-      line: { kind: "update-plugin", text: "Update Shared Tasks to see this" },
+      line: { kind: "update-plugin", text: GENERIC },
       controls: { toggle: "locked" },
     });
   });
@@ -141,7 +141,7 @@ describe("a v1+ writer (unknown fields, kind, state, code) against this plugin",
     const v = await w.view();
     expect(v).toMatchObject({
       kind: "status",
-      line: { kind: "update-plugin", text: "Update Shared Tasks to see this" },
+      line: { kind: "update-plugin", text: GENERIC },
       controls: { toggle: "locked" },
     });
     if (v.kind !== "status") throw new Error("not a status");
