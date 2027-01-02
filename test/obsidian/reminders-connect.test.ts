@@ -240,11 +240,11 @@ describe("the Apple Reminders section (U П1)", () => {
       openDevices: vi.fn(),
     };
     const tab = new OpenLfcpSettingTab(new mock.App() as never, plugin as never);
-    (tab as unknown as mock.PluginSettingTab).display();
-    const rows = (tab as unknown as mock.PluginSettingTab).containerEl.settings;
-    const row = (name: string) => rows.find((s) => s.name === name);
+    const shown = tab as unknown as mock.PluginSettingTab;
+    shown.display();
+    const row = (name: string) => shown.containerEl.settings.find((s) => s.name === name);
     const buttons = (name: string) => row(name)?.buttons.map((b) => b.text) ?? [];
-    return { plugin, row, buttons };
+    return { plugin, row, buttons, update: () => shown.update() };
   }
 
   it("each state shows U П1's text and buttons; none after [Yes]", async () => {
@@ -297,10 +297,12 @@ describe("the Apple Reminders section (U П1)", () => {
     expect(r.buttons("Connect from another computer")).toEqual(["Copy link"]);
     other?.button?.onClickHandler();
     await vi.waitFor(() => expect(p.copied).toEqual([LINK]));
-    // Not shown in any other state.
+    // Not shown in any other state; the same tab re-renders without throwing (Obsidian calls a
+    // truthy return of render() as the row's cleanup).
     p.set(attempt("committing"));
     await p.reminders.tick();
-    expect(render(p.reminders).row("Connect from another computer")).toBeUndefined();
+    expect(() => r.update()).not.toThrow();
+    expect(r.row("Connect from another computer")).toBeUndefined();
   });
 
   it("[Cancel] while waiting cancels the attempt", async () => {

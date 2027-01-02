@@ -717,17 +717,22 @@ export abstract class PluginSettingTab {
     return undefined;
   }
   setControlValue(_key: string, _value: unknown): void | Promise<void> {}
+  /** What the last render's rows returned: Obsidian calls each one before it tears the row down. */
+  #cleanups: unknown[] = [];
   display(): void {
     this.update();
   }
   update(): void {
+    // As Obsidian 1.13+ does: a truthy return of render() is a cleanup it calls, so a row that
+    // returns anything else (a chained Setting) throws "t is not a function" on the next render.
+    for (const cleanup of this.#cleanups.splice(0)) if (cleanup) (cleanup as () => void)();
     this.containerEl.empty();
     for (const d of this.getSettingDefinitions()) {
       const visible = typeof d.visible === "function" ? d.visible() : (d.visible ?? true);
       if (!visible) continue;
       const setting = new Setting(this.containerEl).setName(d.name);
       if (d.desc !== undefined) setting.setDesc(d.desc);
-      d.render?.(setting);
+      this.#cleanups.push(d.render?.(setting));
       const c = d.control;
       if (c?.type === "dropdown")
         setting.addDropdown((dropdown) => {
