@@ -76,10 +76,13 @@ export class OpenLfcpSettingTab extends PluginSettingTab {
           status()?.kind === "ready" &&
           !Platform.isMobile &&
           this.plugin.reminders.view().actions.includes("copy-link"),
-        render: (setting) =>
+        // A block, not an expression: Obsidian calls a truthy return of render() as the row's
+        // cleanup, and addButton() returns the Setting.
+        render: (setting) => {
           setting.addButton((button) =>
             button.setButtonText("Copy link").onClick(() => void this.plugin.reminders.copyLink()),
-          ),
+          );
+        },
       },
       {
         name: "Storage may be cleared",
